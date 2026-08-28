@@ -1,0 +1,34 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { AppController } from './app.controller';
+import { AppService } from './app.service';
+import { PrismaModule } from './prisma/prisma.module';
+import { HealthModule } from './health/health.module';
+import { AuthModule } from './features/auth/auth.module';
+import { DevicesModule } from './features/devices/devices.module';
+import { SyncModule } from './features/sync/sync.module';
+import { FarModule } from './features/far/far.module';
+import { DebtModule } from './features/debt/debt.module';
+import { TaskModule } from './features/task/task.module';
+import { BackupsModule } from './features/backups/backups.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: '.env',
+    }),
+    PrismaModule,
+    HealthModule,
+    AuthModule,
+    DevicesModule,
+    SyncModule,
+    FarModule,
+    DebtModule,
+    TaskModule,
+    BackupsModule,
+  ],
+  controllers: [AppController],
+  providers: [AppService],
+})
+export class AppModule {}

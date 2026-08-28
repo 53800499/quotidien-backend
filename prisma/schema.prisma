@@ -1,0 +1,523 @@
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// --------------------------------------------------------
+// ENUMS
+// --------------------------------------------------------
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  CASH
+  MOBILE_MONEY
+  CREDIT_CARD
+  OTHER
+}
+
+enum CategoryType {
+  EXPENSE
+  INCOME
+  TRANSFER
+}
+
+enum TransactionType {
+  EXPENSE
+  INCOME
+  TRANSFER
+}
+
+enum DebtType {
+  LENT      // Argent prêté (créance)
+  BORROWED  // Argent emprunté (dette)
+}
+
+enum DebtStatus {
+  ACTIVE
+  SETTLED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum SyncStatus {
+  PENDING
+  PROCESSED
+  CONFLICT
+  FAILED
+  BLOCKED
+}
+
+// --------------------------------------------------------
+// 1. AUTH & USERS
+// --------------------------------------------------------
+
+model User {
+  id              String    @id @default(uuid())
+  email           String?   @unique
+  phone           String?   @unique
+  name            String
+  passwordHash    String?   @map("password_hash")
+  defaultCurrency String    @default("XOF") @map("default_currency")
+  timezone        String    @default("Africa/Porto-Novo")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+  deletedAt       DateTime? @map("deleted_at")
+
+  // Relations
+  devices         Device[]
+  sessions        Session[]
+  accounts        Account[]
+  categories      Category[]
+  transactions    Transaction[]
+  budgets         Budget[]
+  recurrences     Recurrence[]
+  taskLists       TaskList[]
+  taskRecurrences TaskRecurrenceRule[]
+  tasks           Task[]
+  persons         Person[]
+  debts           Debt[]
+  syncOperations  SyncOperation[]
+  auditLogs       AuditLog[]
+  backups         BackupMetadata[]
+
+  @@map("users")
+}
+
+model Device {
+  id             String    @id
+  userId         String    @map("user_id")
+  deviceName     String?   @map("device_name")
+  deviceType     String?   @map("device_type") // android, ios, web
+  appVersion     String?   @map("app_version")
+  pushToken      String?   @map("push_token")
+  lastSyncCursor BigInt?   @map("last_sync_cursor")
+  lastSyncAt     DateTime? @map("last_sync_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  syncOperations SyncOperation[]
+
+  @@map("devices")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  refreshToken String   @unique @map("refresh_token")
+  isRevoked    Boolean  @default(false) @map("is_revoked")
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// --------------------------------------------------------
+// 2. SYNCHRONIZATION ENGINE & AUDIT
+// --------------------------------------------------------
+
+model SyncOperation {
+  id              String     @id @default(uuid())
+  userId          String     @map("user_id")
+  deviceId        String     @map("device_id")
+  idempotencyKey  String     @unique @map("idempotency_key")
+  serverSeq       BigInt     @default(autoincrement()) @map("server_seq")
+  entity          String
+  entityId        String     @map("entity_id")
+  operation       String     // CREATE, UPDATE, DELETE, EVENT
+  payload         Json
+  status          SyncStatus @default(PROCESSED)
+  clientTimestamp DateTime   @map("client_timestamp")
+  serverTimestamp DateTime   @default(now()) @map("server_timestamp")
+
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device          Device     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, serverSeq])
+  @@index([userId, entity, entityId])
+  @@map("sync_operations")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  action      String
+  entity      String
+  entityId    String?  @map("entity_id")
+  details     Json?
+  ipAddress   String?  @map("ip_address")
+  userAgent   String?  @map("user_agent")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
+
+model BackupMetadata {
+  id           String    @id @default(uuid())
+  userId       String    @map("user_id")
+  deviceId     String?   @map("device_id")
+  fileName     String    @map("file_name")
+  fileSize     Int       @map("file_size")
+  checksumSha  String    @map("checksum_sha")
+  schemaVersion Int      @default(4) @map("schema_version")
+  summary      Json?
+  storagePath  String?   @map("storage_path")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("backup_metadata")
+}
+
+// --------------------------------------------------------
+// 3. FAR MODULE (FINANCIAL ACCOUNTS & TRANSACTIONS)
+// --------------------------------------------------------
+
+model Account {
+  id             String      @id
+  userId         String      @map("user_id")
+  name           String
+  type           AccountType @default(CHECKING)
+  currency       String      @default("XOF")
+  initialBalance BigInt      @default(0) @map("initial_balance")
+  status         String      @default("ACTIVE")
+  version        Int         @default(1)
+  deviceId       String?     @map("device_id")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  updatedAt      DateTime    @updatedAt @map("updated_at")
+  deletedAt      DateTime?   @map("deleted_at")
+
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[] @relation("SourceAccount")
+  destTransactions Transaction[] @relation("DestinationAccount")
+  recurrences    Recurrence[]
+
+  @@index([userId, status])
+  @@map("accounts")
+}
+
+model Category {
+  id        String       @id
+  userId    String       @map("user_id")
+  name      String
+  type      CategoryType @default(EXPENSE)
+  parentId  String?      @map("parent_id")
+  icon      String?
+  color     String?
+  isSystem  Boolean      @default(false) @map("is_system")
+  status    String       @default("ACTIVE")
+  version   Int          @default(1)
+  deviceId  String?      @map("device_id")
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+  deletedAt DateTime?    @map("deleted_at")
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent       Category?     @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children     Category[]    @relation("CategoryHierarchy")
+  transactions Transaction[]
+  budgets      Budget[]
+  recurrences  Recurrence[]
+
+  @@index([userId, status])
+  @@map("categories")
+}
+
+model Transaction {
+  id                   String          @id
+  userId               String          @map("user_id")
+  accountId            String          @map("account_id")
+  destinationAccountId String?         @map("destination_account_id")
+  categoryId           String?         @map("category_id")
+  type                 TransactionType
+  amount               BigInt
+  currency             String          @default("XOF")
+  transactionDate      DateTime        @map("transaction_date")
+  description          String?
+  note                 String?
+  status               String          @default("COMPLETED")
+  version              Int             @default(1)
+  deviceId             String?         @map("device_id")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+  deletedAt            DateTime?       @map("deleted_at")
+
+  user                 User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account              Account         @relation("SourceAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  destinationAccount   Account?        @relation("DestinationAccount", fields: [destinationAccountId], references: [id], onDelete: SetNull)
+  category             Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, transactionDate])
+  @@index([userId, accountId])
+  @@index([userId, categoryId])
+  @@map("transactions")
+}
+
+model Budget {
+  id             String    @id
+  userId         String    @map("user_id")
+  categoryId     String    @map("category_id")
+  amount         BigInt
+  currency       String    @default("XOF")
+  periodType     String    @default("MONTHLY") @map("period_type")
+  startDate      DateTime  @map("start_date")
+  endDate        DateTime  @map("end_date")
+  alertThreshold Int       @default(80) @map("alert_threshold")
+  status         String    @default("ACTIVE")
+  version        Int       @default(1)
+  deviceId       String?   @map("device_id")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category       Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("budgets")
+}
+
+model Recurrence {
+  id             String          @id
+  userId         String          @map("user_id")
+  accountId      String          @map("account_id")
+  categoryId     String?         @map("category_id")
+  type           TransactionType @default(EXPENSE)
+  amount         BigInt
+  currency       String          @default("XOF")
+  frequency      String          @default("MONTHLY")
+  startDate      DateTime        @map("start_date")
+  nextOccurrence DateTime        @map("next_occurrence")
+  endDate        DateTime?       @map("end_date")
+  description    String?
+  status         String          @default("ACTIVE")
+  version        Int             @default(1)
+  deviceId       String?         @map("device_id")
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+  deletedAt      DateTime?       @map("deleted_at")
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account        Account         @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  category       Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@index([userId, nextOccurrence])
+  @@map("recurrences")
+}
+
+// --------------------------------------------------------
+// 4. TASK MODULE (TASKS, RECURRENCES, CHECKLISTS)
+// --------------------------------------------------------
+
+model TaskList {
+  id        String    @id
+  userId    String    @map("user_id")
+  name      String
+  icon      String    @default("folder_outlined")
+  color     String    @default("0xFF00D09C")
+  position  Int       @default(0)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks     Task[]
+
+  @@index([userId])
+  @@map("task_lists")
+}
+
+model TaskRecurrenceRule {
+  id          String    @id
+  userId      String    @map("user_id")
+  frequency   String
+  interval    Int       @default(1)
+  daysOfWeek  String?   @map("days_of_week")
+  dayOfMonth  Int?      @map("day_of_month")
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime? @map("end_date")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks       Task[]
+  occurrences TaskOccurrence[]
+
+  @@index([userId])
+  @@map("task_recurrence_rules")
+}
+
+model Task {
+  id               String              @id
+  userId           String              @map("user_id")
+  listId           String?             @map("list_id")
+  title            String
+  description      String?
+  priority         TaskPriority        @default(MEDIUM)
+  status           TaskStatus          @default(PENDING)
+  dueDate          DateTime?           @map("due_date")
+  dueTime          String?             @map("due_time")
+  recurrenceRuleId String?             @map("recurrence_rule_id")
+  completedAt      DateTime?           @map("completed_at")
+  version          Int                 @default(1)
+  deviceId         String?             @map("device_id")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+  deletedAt        DateTime?           @map("deleted_at")
+
+  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  list             TaskList?           @relation(fields: [listId], references: [id], onDelete: SetNull)
+  recurrenceRule   TaskRecurrenceRule? @relation(fields: [recurrenceRuleId], references: [id], onDelete: SetNull)
+  subtasks         TaskSubtask[]
+  reminders        TaskReminder[]
+  occurrences      TaskOccurrence[]
+
+  @@index([userId, status])
+  @@index([userId, dueDate])
+  @@map("tasks")
+}
+
+model TaskSubtask {
+  id          String   @id
+  taskId      String   @map("task_id")
+  title       String
+  isCompleted Boolean  @default(false) @map("is_completed")
+  position    Int      @default(0)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@map("task_subtasks")
+}
+
+model TaskReminder {
+  id          String   @id
+  taskId      String   @map("task_id")
+  reminderAt  DateTime @map("reminder_at")
+  isTriggered Boolean  @default(false) @map("is_triggered")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([reminderAt])
+  @@map("task_reminders")
+}
+
+model TaskOccurrence {
+  id               String             @id
+  taskId           String             @map("task_id")
+  recurrenceRuleId String             @map("recurrence_rule_id")
+  occurrenceDate   DateTime           @map("occurrence_date")
+  status           TaskStatus         @default(PENDING)
+  completedAt      DateTime?          @map("completed_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  task             Task               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  recurrenceRule   TaskRecurrenceRule @relation(fields: [recurrenceRuleId], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+  @@index([occurrenceDate])
+  @@map("task_occurrences")
+}
+
+// --------------------------------------------------------
+// 5. DEBT MODULE (CONTACTS, DEBTS, PAYMENTS)
+// --------------------------------------------------------
+
+model Person {
+  id          String    @id
+  userId      String    @map("user_id")
+  name        String
+  phone       String?
+  email       String?
+  avatarColor String?   @map("avatar_color")
+  notes       String?
+  version     Int       @default(1)
+  deviceId    String?   @map("device_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at")
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  debts       Debt[]
+
+  @@index([userId, name])
+  @@map("persons")
+}
+
+model Debt {
+  id               String        @id
+  userId           String        @map("user_id")
+  personId         String        @map("person_id")
+  type             DebtType      @default(BORROWED)
+  totalAmount      BigInt        @map("total_amount")
+  currency         String        @default("XOF")
+  dueDate          DateTime?     @map("due_date")
+  description      String?
+  status           DebtStatus    @default(ACTIVE)
+  version          Int           @default(1)
+  deviceId         String?       @map("device_id")
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+  deletedAt        DateTime?     @map("deleted_at")
+
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  person           Person        @relation(fields: [personId], references: [id], onDelete: Restrict)
+  payments         DebtPayment[]
+
+  @@index([userId, status])
+  @@index([userId, personId])
+  @@map("debts")
+}
+
+model DebtPayment {
+  id               String    @id
+  debtId           String    @map("debt_id")
+  amount           BigInt
+  currency         String    @default("XOF")
+  paymentDate      DateTime  @map("payment_date")
+  note             String?
+  farTransactionId String?   @map("far_transaction_id")
+  farAccountId     String?   @map("far_account_id")
+  version          Int       @default(1)
+  deviceId         String?   @map("device_id")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+  deletedAt        DateTime? @map("deleted_at")
+
+  debt             Debt      @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  @@index([debtId, paymentDate])
+  @@map("debt_payments")
+}

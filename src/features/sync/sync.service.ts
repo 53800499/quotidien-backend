@@ -1,0 +1,301 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { LedgerSyncService } from './services/ledger-sync.service';
+import { ConflictResolverService, EntitySyncCategory } from './services/conflict-resolver.service';
+import { SyncPushDto, SyncPushResponseDto, SyncPushResponseItemDto } from './dto/sync-push.dto';
+import { SyncPullQueryDto, SyncPullResponseDto, SyncChangeItemDto } from './dto/sync-pull.dto';
+
+@Injectable()
+export class SyncService {
+  private readonly logger = new Logger(SyncService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ledgerSyncService: LedgerSyncService,
+    private readonly conflictResolver: ConflictResolverService,
+  ) {}
+
+  /**
+   * Traitement d'un lot d'opérations poussées par le client Flutter
+   */
+  async processPush(userId: string, dto: SyncPushDto): Promise<SyncPushResponseDto> {
+    const processed: SyncPushResponseItemDto[] = [];
+    const conflicts: SyncPushResponseItemDto[] = [];
+    const failed: SyncPushResponseItemDto[] = [];
+
+    // Mettre à jour l'appareil
+    await this.prisma.device.upsert({
+      where: { id: dto.deviceId },
+      create: {
+        id: dto.deviceId,
+        userId,
+        lastSyncAt: new Date(),
+      },
+      update: {
+        userId,
+        lastSyncAt: new Date(),
+      },
+    });
+
+    for (const op of dto.operations) {
+      try {
+        // 1. Vérification d'Idempotence stricte
+        const existingOp = await this.prisma.syncOperation.findUnique({
+          where: { idempotencyKey: op.idempotencyKey },
+        });
+
+        if (existingOp) {
+          processed.push({
+            operationId: op.operationId,
+            status: 'PROCESSED',
+            serverSeq: existingOp.serverSeq.toString(),
+            message: 'Idempotency key already processed (deduplicated)',
+          });
+          continue;
+        }
+
+        const category = this.conflictResolver.getEntityCategory(op.entity);
+
+        // 2. Traitement selon la stratégie d'entité
+        if (category === EntitySyncCategory.FINANCIAL_LEDGER_EVENT) {
+          // Événement financier immuable (Ledger)
+          const result = await this.prisma.$transaction(async (tx) => {
+            const applyRes = await this.ledgerSyncService.applyFinancialEvent(
+              userId,
+              dto.deviceId,
+              op,
+              tx,
+            );
+
+            if (!applyRes.success) {
+              throw new Error(applyRes.message ?? 'Financial event failed');
+            }
+
+            // Enregistrer l'opération de synchronisation
+            const savedOp = await tx.syncOperation.create({
+              data: {
+                userId,
+                deviceId: dto.deviceId,
+                idempotencyKey: op.idempotencyKey,
+                entity: op.entity.toUpperCase(),
+                entityId: op.entityId,
+                operation: op.operation.toUpperCase(),
+                payload: op.data,
+                clientTimestamp: new Date(op.clientTimestamp ?? new Date()),
+                status: 'PROCESSED',
+              },
+            });
+
+            return savedOp;
+          });
+
+          processed.push({
+            operationId: op.operationId,
+            status: 'PROCESSED',
+            serverSeq: result.serverSeq.toString(),
+          });
+        } else {
+          // Métadonnées modifiables (Catégories, Tâches, Budgets, Comptes, Contacts)
+          const result = await this.applyMetadataOperation(userId, dto.deviceId, op);
+
+          if (result.isConflict) {
+            conflicts.push({
+              operationId: op.operationId,
+              status: 'CONFLICT',
+              message: result.message,
+            });
+          } else {
+            processed.push({
+              operationId: op.operationId,
+              status: 'PROCESSED',
+              serverSeq: result.serverSeq?.toString(),
+            });
+          }
+        }
+      } catch (error) {
+        this.logger.error(`Push failed for operation ${op.operationId}`, error);
+        failed.push({
+          operationId: op.operationId,
+          status: 'FAILED',
+          message: (error as Error).message,
+        });
+      }
+    }
+
+    return { processed, conflicts, failed };
+  }
+
+  /**
+   * Traitement d'une opération sur métadonnées (Comptes, Catégories, Tâches, etc.)
+   */
+  private async applyMetadataOperation(userId: string, deviceId: string, op: any) {
+    const entity = op.entity.toLowerCase();
+    const data = op.data;
+
+    return await this.prisma.$transaction(async (tx) => {
+      if (entity === 'category') {
+        await tx.category.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            name: data.name ?? 'Nouvelle Catégorie',
+            type: data.type ?? 'EXPENSE',
+            parentId: data.parent_id ?? data.parentId,
+            icon: data.icon,
+            color: data.color,
+            isSystem: data.is_system ?? false,
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            name: data.name ?? undefined,
+            type: data.type ?? undefined,
+            icon: data.icon ?? undefined,
+            color: data.color ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'account') {
+        await tx.account.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            name: data.name ?? 'Compte Principal',
+            type: data.type ?? 'CHECKING',
+            currency: data.currency ?? 'XOF',
+            initialBalance: BigInt(data.initial_balance ?? data.initialBalance ?? 0),
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            name: data.name ?? undefined,
+            type: data.type ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'task') {
+        await tx.task.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            listId: data.list_id ?? data.listId,
+            title: data.title ?? 'Tâche',
+            description: data.description,
+            priority: data.priority ?? 'MEDIUM',
+            status: data.status ?? 'PENDING',
+            dueDate: data.due_date ? new Date(data.due_date) : null,
+            dueTime: data.due_time,
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            title: data.title ?? undefined,
+            description: data.description ?? undefined,
+            priority: data.priority ?? undefined,
+            status: data.status ?? undefined,
+            dueDate: data.due_date ? new Date(data.due_date) : undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'person') {
+        await tx.person.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            name: data.name ?? 'Contact',
+            phone: data.phone,
+            email: data.email,
+            avatarColor: data.avatar_color ?? data.avatarColor,
+            notes: data.notes,
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            name: data.name ?? undefined,
+            phone: data.phone ?? undefined,
+            email: data.email ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      }
+
+      const syncOp = await tx.syncOperation.create({
+        data: {
+          userId,
+          deviceId,
+          idempotencyKey: op.idempotencyKey,
+          entity: op.entity.toUpperCase(),
+          entityId: op.entityId,
+          operation: op.operation.toUpperCase(),
+          payload: op.data,
+          clientTimestamp: new Date(op.clientTimestamp ?? new Date()),
+          status: 'PROCESSED',
+        },
+      });
+
+      return { isConflict: false, serverSeq: syncOp.serverSeq, message: undefined as string | undefined };
+    });
+  }
+
+  /**
+   * Récupération différentielle (PULL) avec filtrage d'écho
+   */
+  async processPull(userId: string, query: SyncPullQueryDto): Promise<SyncPullResponseDto> {
+    const limit = Math.min(parseInt(query.limit ?? '50', 10), 100);
+    const cursor = query.cursor ? BigInt(query.cursor) : BigInt(0);
+
+    // Récupérer les opérations créées après le curseur, excluant celles émises par le terminal demandeur
+    const operations = await this.prisma.syncOperation.findMany({
+      where: {
+        userId,
+        serverSeq: { gt: cursor },
+        ...(query.deviceId ? { deviceId: { not: query.deviceId } } : {}),
+      },
+      orderBy: { serverSeq: 'asc' },
+      take: limit + 1,
+    });
+
+    const hasMore = operations.length > limit;
+    const items = hasMore ? operations.slice(0, limit) : operations;
+
+    const changes: SyncChangeItemDto[] = items.map((op) => ({
+      serverSeq: op.serverSeq.toString(),
+      entity: op.entity.toLowerCase(),
+      entityId: op.entityId,
+      operation: op.operation,
+      data: op.payload as Record<string, any>,
+      serverTimestamp: op.serverTimestamp,
+    }));
+
+    const nextCursor = items.length > 0 ? items[items.length - 1].serverSeq.toString() : query.cursor;
+
+    // Mettre à jour le curseur de l'appareil demandeur
+    if (query.deviceId && nextCursor) {
+      await this.prisma.device.updateMany({
+        where: { id: query.deviceId, userId },
+        data: {
+          lastSyncCursor: BigInt(nextCursor),
+          lastSyncAt: new Date(),
+        },
+      });
+    }
+
+    return {
+      changes,
+      nextCursor,
+      hasMore,
+    };
+  }
+}
