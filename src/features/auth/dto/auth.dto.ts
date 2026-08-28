@@ -2,6 +2,11 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class RegisterDto {
+  @ApiPropertyOptional({ description: 'ID client local (UUID)', example: '550e8400-e29b-41d4-a716-446655440000' })
+  @IsOptional()
+  @IsString()
+  id?: string;
+
   @ApiProperty({ description: 'Nom complet de l\'utilisateur', example: 'Alexandre Kouassi' })
   @IsString()
   @IsNotEmpty({ message: 'Le nom est obligatoire' })
