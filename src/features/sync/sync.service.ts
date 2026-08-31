@@ -206,6 +206,106 @@ export class SyncService {
             deletedAt: op.operation === 'DELETE' ? new Date() : null,
           },
         });
+      } else if (entity === 'budget') {
+        await tx.budget.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            categoryId: data.category_id ?? data.categoryId,
+            amount: BigInt(data.amount ?? 0),
+            currency: data.currency ?? 'XOF',
+            periodType: data.period_type ?? data.periodType ?? 'MONTHLY',
+            startDate: new Date(data.start_date ?? data.startDate ?? new Date()),
+            endDate: new Date(data.end_date ?? data.endDate ?? new Date()),
+            alertThreshold: data.alert_threshold ?? data.alertThreshold ?? 80,
+            status: data.status ?? 'ACTIVE',
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            amount: data.amount ? BigInt(data.amount) : undefined,
+            alertThreshold: data.alert_threshold ?? data.alertThreshold ?? undefined,
+            status: data.status ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'recurrence') {
+        await tx.recurrence.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            accountId: data.account_id ?? data.accountId,
+            categoryId: data.category_id ?? data.categoryId,
+            type: data.type ?? 'EXPENSE',
+            amount: BigInt(data.amount ?? 0),
+            currency: data.currency ?? 'XOF',
+            frequency: data.frequency ?? 'MONTHLY',
+            startDate: new Date(data.start_date ?? data.startDate ?? new Date()),
+            nextOccurrence: new Date(data.next_occurrence ?? data.nextOccurrence ?? new Date()),
+            endDate: data.end_date || data.endDate ? new Date(data.end_date ?? data.endDate) : null,
+            description: data.description,
+            status: data.status ?? 'ACTIVE',
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            amount: data.amount ? BigInt(data.amount) : undefined,
+            nextOccurrence: data.next_occurrence || data.nextOccurrence ? new Date(data.next_occurrence ?? data.nextOccurrence) : undefined,
+            status: data.status ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'debt') {
+        await tx.debt.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            personId: data.person_id ?? data.personId,
+            type: data.type ?? 'BORROWED',
+            totalAmount: BigInt(data.total_amount ?? data.totalAmount ?? 0),
+            currency: data.currency ?? 'XOF',
+            dueDate: data.due_date || data.dueDate ? new Date(data.due_date ?? data.dueDate) : null,
+            description: data.description,
+            status: data.status ?? 'ACTIVE',
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            totalAmount: data.total_amount || data.totalAmount ? BigInt(data.total_amount ?? data.totalAmount) : undefined,
+            dueDate: data.due_date || data.dueDate ? new Date(data.due_date ?? data.dueDate) : undefined,
+            status: data.status ?? undefined,
+            description: data.description ?? undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'task_list' || entity === 'tasklist') {
+        await tx.taskList.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            name: data.name ?? 'Liste',
+            icon: data.icon ?? 'folder_outlined',
+            color: data.color ?? '0xFF00D09C',
+            position: data.position ?? 0,
+          },
+          update: {
+            name: data.name ?? undefined,
+            icon: data.icon ?? undefined,
+            color: data.color ?? undefined,
+            position: data.position ?? undefined,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
       } else if (entity === 'person') {
         await tx.person.upsert({
           where: { id: op.entityId },

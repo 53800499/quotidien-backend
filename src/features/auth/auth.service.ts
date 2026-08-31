@@ -65,12 +65,17 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants de connexion manquants');
     }
 
+    const orConditions: Array<{ email?: string; phone?: string }> = [];
+    if (dto.email) {
+      orConditions.push({ email: dto.email.toLowerCase().trim() });
+    }
+    if (dto.phone) {
+      orConditions.push({ phone: dto.phone.trim() });
+    }
+
     const user = await this.prisma.user.findFirst({
       where: {
-        OR: [
-          dto.email ? { email: dto.email.toLowerCase().trim() } : {},
-          dto.phone ? { phone: dto.phone.trim() } : {},
-        ],
+        OR: orConditions.length > 0 ? orConditions : undefined,
         deletedAt: null,
       },
     });
