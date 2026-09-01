@@ -424,38 +424,353 @@ export class SyncService {
       serverTimestamp: op.serverTimestamp,
     }));
 
-    // Lors du premier PULL (cursor === 0), injecter toutes les catégories système
+    // Lors du premier PULL (cursor === 0), injecter l'état complet initial de l'utilisateur (Snapshot complet)
     if (cursor === BigInt(0)) {
-      const systemCategories = await this.prisma.category.findMany({
-        where: { isSystem: true, deletedAt: null },
-      });
+      const [
+        systemAndUserCategories,
+        accounts,
+        transactions,
+        budgets,
+        recurrences,
+        taskLists,
+        tasks,
+        persons,
+        debts,
+      ] = await Promise.all([
+        this.prisma.category.findMany({
+          where: { OR: [{ userId }, { isSystem: true }], deletedAt: null },
+        }),
+        this.prisma.account.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.transaction.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.budget.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.recurrence.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.taskList.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.task.findMany({
+          where: { userId, deletedAt: null },
+          include: { subtasks: true, reminders: true },
+        }),
+        this.prisma.person.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.debt.findMany({
+          where: { userId, deletedAt: null },
+          include: { payments: { where: { deletedAt: null } } },
+        }),
+      ]);
 
-      const systemChanges: SyncChangeItemDto[] = systemCategories.map((cat) => ({
-        serverSeq: '0',
-        entity: 'category',
-        entityId: cat.id,
-        operation: 'CREATE',
-        data: {
-          id: cat.id,
-          user_id: 'system',
-          name: cat.name,
-          type: cat.type,
-          icon: cat.icon,
-          color: cat.color,
-          is_system: 1,
-          parent_id: cat.parentId,
-          status: cat.status,
-          version: cat.version,
-          created_at: cat.createdAt.toISOString(),
-          updated_at: cat.updatedAt.toISOString(),
-        },
-        serverTimestamp: cat.createdAt,
-      }));
+      const snapshotChanges: SyncChangeItemDto[] = [];
 
-      changes = [...systemChanges, ...changes];
+      // 1. Categories
+      for (const cat of systemAndUserCategories) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'category',
+          entityId: cat.id,
+          operation: 'CREATE',
+          data: {
+            id: cat.id,
+            user_id: cat.userId ?? 'system',
+            name: cat.name,
+            type: cat.type,
+            icon: cat.icon,
+            color: cat.color,
+            is_system: cat.isSystem ? 1 : 0,
+            parent_id: cat.parentId,
+            status: cat.status,
+            version: cat.version,
+            created_at: cat.createdAt.toISOString(),
+            updated_at: cat.updatedAt.toISOString(),
+          },
+          serverTimestamp: cat.createdAt,
+        });
+      }
+
+      // 2. Accounts
+      for (const acc of accounts) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'account',
+          entityId: acc.id,
+          operation: 'CREATE',
+          data: {
+            id: acc.id,
+            user_id: acc.userId,
+            name: acc.name,
+            type: acc.type,
+            currency: acc.currency,
+            initial_balance: Number(acc.initialBalance),
+            status: acc.status,
+            version: acc.version,
+            created_at: acc.createdAt.toISOString(),
+            updated_at: acc.updatedAt.toISOString(),
+          },
+          serverTimestamp: acc.createdAt,
+        });
+      }
+
+      // 3. Transactions
+      for (const tx of transactions) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'transaction',
+          entityId: tx.id,
+          operation: 'CREATE',
+          data: {
+            id: tx.id,
+            user_id: tx.userId,
+            account_id: tx.accountId,
+            destination_account_id: tx.destinationAccountId,
+            category_id: tx.categoryId,
+            type: tx.type,
+            amount: Number(tx.amount),
+            currency: tx.currency,
+            transaction_date: tx.transactionDate.toISOString(),
+            description: tx.description,
+            note: tx.note,
+            status: tx.status,
+            version: tx.version,
+            created_at: tx.createdAt.toISOString(),
+            updated_at: tx.updatedAt.toISOString(),
+          },
+          serverTimestamp: tx.createdAt,
+        });
+      }
+
+      // 4. Budgets
+      for (const b of budgets) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'budget',
+          entityId: b.id,
+          operation: 'CREATE',
+          data: {
+            id: b.id,
+            user_id: b.userId,
+            category_id: b.categoryId,
+            amount: Number(b.amount),
+            currency: b.currency,
+            period_type: b.periodType,
+            start_date: b.startDate.toISOString(),
+            end_date: b.endDate.toISOString(),
+            alert_threshold: b.alertThreshold,
+            status: b.status,
+            version: b.version,
+            created_at: b.createdAt.toISOString(),
+            updated_at: b.updatedAt.toISOString(),
+          },
+          serverTimestamp: b.createdAt,
+        });
+      }
+
+      // 5. Recurrences
+      for (const r of recurrences) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'recurrence',
+          entityId: r.id,
+          operation: 'CREATE',
+          data: {
+            id: r.id,
+            user_id: r.userId,
+            account_id: r.accountId,
+            category_id: r.categoryId,
+            type: r.type,
+            amount: Number(r.amount),
+            currency: r.currency,
+            frequency: r.frequency,
+            start_date: r.startDate.toISOString(),
+            next_occurrence: r.nextOccurrence.toISOString(),
+            end_date: r.endDate ? r.endDate.toISOString() : null,
+            description: r.description,
+            status: r.status,
+            version: r.version,
+            created_at: r.createdAt.toISOString(),
+            updated_at: r.updatedAt.toISOString(),
+          },
+          serverTimestamp: r.createdAt,
+        });
+      }
+
+      // 6. Task Lists
+      for (const tl of taskLists) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'task_list',
+          entityId: tl.id,
+          operation: 'CREATE',
+          data: {
+            id: tl.id,
+            user_id: tl.userId,
+            name: tl.name,
+            icon: tl.icon,
+            color: tl.color,
+            position: tl.position,
+            created_at: tl.createdAt.toISOString(),
+            updated_at: tl.updatedAt.toISOString(),
+          },
+          serverTimestamp: tl.createdAt,
+        });
+      }
+
+      // 7. Tasks, Subtasks, Reminders
+      for (const t of tasks) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'task',
+          entityId: t.id,
+          operation: 'CREATE',
+          data: {
+            id: t.id,
+            user_id: t.userId,
+            list_id: t.listId,
+            title: t.title,
+            description: t.description,
+            priority: t.priority,
+            status: t.status,
+            due_date: t.dueDate ? t.dueDate.toISOString() : null,
+            due_time: t.dueTime,
+            recurrence_rule_id: t.recurrenceRuleId,
+            completed_at: t.completedAt ? t.completedAt.toISOString() : null,
+            version: t.version,
+            created_at: t.createdAt.toISOString(),
+            updated_at: t.updatedAt.toISOString(),
+          },
+          serverTimestamp: t.createdAt,
+        });
+
+        for (const sub of t.subtasks) {
+          snapshotChanges.push({
+            serverSeq: '0',
+            entity: 'task_subtask',
+            entityId: sub.id,
+            operation: 'CREATE',
+            data: {
+              id: sub.id,
+              task_id: sub.taskId,
+              title: sub.title,
+              is_completed: sub.isCompleted ? 1 : 0,
+              position: sub.position,
+              created_at: sub.createdAt.toISOString(),
+              updated_at: sub.updatedAt.toISOString(),
+            },
+            serverTimestamp: sub.createdAt,
+          });
+        }
+
+        for (const rem of t.reminders) {
+          snapshotChanges.push({
+            serverSeq: '0',
+            entity: 'task_reminder',
+            entityId: rem.id,
+            operation: 'CREATE',
+            data: {
+              id: rem.id,
+              task_id: rem.taskId,
+              reminder_at: rem.reminderAt.toISOString(),
+              is_triggered: rem.isTriggered ? 1 : 0,
+              created_at: rem.createdAt.toISOString(),
+              updated_at: rem.updatedAt.toISOString(),
+            },
+            serverTimestamp: rem.createdAt,
+          });
+        }
+      }
+
+      // 8. Persons (Contacts)
+      for (const p of persons) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'person',
+          entityId: p.id,
+          operation: 'CREATE',
+          data: {
+            id: p.id,
+            user_id: p.userId,
+            name: p.name,
+            phone: p.phone,
+            email: p.email,
+            avatar_color: p.avatarColor,
+            notes: p.notes,
+            version: p.version,
+            created_at: p.createdAt.toISOString(),
+            updated_at: p.updatedAt.toISOString(),
+          },
+          serverTimestamp: p.createdAt,
+        });
+      }
+
+      // 9. Debts & Payments
+      for (const d of debts) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'debt',
+          entityId: d.id,
+          operation: 'CREATE',
+          data: {
+            id: d.id,
+            user_id: d.userId,
+            person_id: d.personId,
+            type: d.type,
+            total_amount: Number(d.totalAmount),
+            currency: d.currency,
+            due_date: d.dueDate ? d.dueDate.toISOString() : null,
+            description: d.description,
+            status: d.status,
+            version: d.version,
+            created_at: d.createdAt.toISOString(),
+            updated_at: d.updatedAt.toISOString(),
+          },
+          serverTimestamp: d.createdAt,
+        });
+
+        for (const p of d.payments) {
+          snapshotChanges.push({
+            serverSeq: '0',
+            entity: 'debt_payment',
+            entityId: p.id,
+            operation: 'CREATE',
+            data: {
+              id: p.id,
+              debt_id: p.debtId,
+              amount: Number(p.amount),
+              currency: p.currency,
+              payment_date: p.paymentDate.toISOString(),
+              note: p.note,
+              far_transaction_id: p.farTransactionId,
+              far_account_id: p.farAccountId,
+              version: p.version,
+              created_at: p.createdAt.toISOString(),
+              updated_at: p.updatedAt.toISOString(),
+            },
+            serverTimestamp: p.createdAt,
+          });
+        }
+      }
+
+      changes = [...snapshotChanges, ...changes];
     }
 
-    const nextCursor = items.length > 0 ? items[items.length - 1].serverSeq.toString() : query.cursor;
+    // Calculer le curseur suivant
+    let nextCursor = query.cursor;
+    if (items.length > 0) {
+      nextCursor = items[items.length - 1].serverSeq.toString();
+    } else if (cursor === BigInt(0)) {
+      const latestOp = await this.prisma.syncOperation.findFirst({
+        where: { userId },
+        orderBy: { serverSeq: 'desc' },
+      });
+      nextCursor = latestOp ? latestOp.serverSeq.toString() : '0';
+    }
 
     // Mettre à jour le curseur de l'appareil demandeur
     if (query.deviceId && nextCursor) {
@@ -475,3 +790,4 @@ export class SyncService {
     };
   }
 }
+
