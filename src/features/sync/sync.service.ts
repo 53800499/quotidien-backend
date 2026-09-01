@@ -207,12 +207,20 @@ export class SyncService {
           },
         });
       } else if (entity === 'budget') {
+        let categoryId = (data.category_id ?? data.categoryId)?.toString().trim();
+        if (categoryId && categoryId.length > 0) {
+          const cat = await tx.category.findUnique({ where: { id: categoryId } });
+          if (!cat) categoryId = null;
+        } else {
+          categoryId = null;
+        }
+
         await tx.budget.upsert({
           where: { id: op.entityId },
           create: {
             id: op.entityId,
             userId,
-            categoryId: data.category_id ?? data.categoryId,
+            categoryId,
             amount: BigInt(data.amount ?? 0),
             currency: data.currency ?? 'XOF',
             periodType: data.period_type ?? data.periodType ?? 'MONTHLY',
@@ -233,13 +241,35 @@ export class SyncService {
           },
         });
       } else if (entity === 'recurrence') {
+        const accountId = (data.account_id ?? data.accountId)?.toString().trim();
+        if (accountId && accountId.length > 0) {
+          await tx.account.upsert({
+            where: { id: accountId },
+            create: {
+              id: accountId,
+              userId,
+              name: 'Compte Principal',
+              version: 1,
+              deviceId,
+            },
+            update: {},
+          });
+        }
+        let categoryId = (data.category_id ?? data.categoryId)?.toString().trim();
+        if (categoryId && categoryId.length > 0) {
+          const cat = await tx.category.findUnique({ where: { id: categoryId } });
+          if (!cat) categoryId = null;
+        } else {
+          categoryId = null;
+        }
+
         await tx.recurrence.upsert({
           where: { id: op.entityId },
           create: {
             id: op.entityId,
             userId,
-            accountId: data.account_id ?? data.accountId,
-            categoryId: data.category_id ?? data.categoryId,
+            accountId: accountId ?? 'default_account',
+            categoryId,
             type: data.type ?? 'EXPENSE',
             amount: BigInt(data.amount ?? 0),
             currency: data.currency ?? 'XOF',
@@ -262,12 +292,27 @@ export class SyncService {
           },
         });
       } else if (entity === 'debt') {
+        const personId = (data.person_id ?? data.personId)?.toString().trim();
+        if (personId && personId.length > 0) {
+          await tx.person.upsert({
+            where: { id: personId },
+            create: {
+              id: personId,
+              userId,
+              name: data.person_name ?? 'Contact',
+              version: 1,
+              deviceId,
+            },
+            update: {},
+          });
+        }
+
         await tx.debt.upsert({
           where: { id: op.entityId },
           create: {
             id: op.entityId,
             userId,
-            personId: data.person_id ?? data.personId,
+            personId: personId ?? 'default_person',
             type: data.type ?? 'BORROWED',
             totalAmount: BigInt(data.total_amount ?? data.totalAmount ?? 0),
             currency: data.currency ?? 'XOF',
@@ -370,7 +415,7 @@ export class SyncService {
     const hasMore = operations.length > limit;
     const items = hasMore ? operations.slice(0, limit) : operations;
 
-    const changes: SyncChangeItemDto[] = items.map((op) => ({
+    let changes: SyncChangeItemDto[] = items.map((op) => ({
       serverSeq: op.serverSeq.toString(),
       entity: op.entity.toLowerCase(),
       entityId: op.entityId,
@@ -378,6 +423,37 @@ export class SyncService {
       data: op.payload as Record<string, any>,
       serverTimestamp: op.serverTimestamp,
     }));
+
+    // Lors du premier PULL (cursor === 0), injecter toutes les catégories système
+    if (cursor === BigInt(0)) {
+      const systemCategories = await this.prisma.category.findMany({
+        where: { isSystem: true, deletedAt: null },
+      });
+
+      const systemChanges: SyncChangeItemDto[] = systemCategories.map((cat) => ({
+        serverSeq: '0',
+        entity: 'category',
+        entityId: cat.id,
+        operation: 'CREATE',
+        data: {
+          id: cat.id,
+          user_id: 'system',
+          name: cat.name,
+          type: cat.type,
+          icon: cat.icon,
+          color: cat.color,
+          is_system: 1,
+          parent_id: cat.parentId,
+          status: cat.status,
+          version: cat.version,
+          created_at: cat.createdAt.toISOString(),
+          updated_at: cat.updatedAt.toISOString(),
+        },
+        serverTimestamp: cat.createdAt,
+      }));
+
+      changes = [...systemChanges, ...changes];
+    }
 
     const nextCursor = items.length > 0 ? items[items.length - 1].serverSeq.toString() : query.cursor;
 

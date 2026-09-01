@@ -57,15 +57,66 @@ export class LedgerSyncService {
       return;
     }
 
+    // Sanitize foreign keys to prevent P2003 / empty string errors
+    const accountId = (data.account_id ?? data.accountId)?.toString().trim();
+    const destinationAccountIdRaw = (data.destination_account_id ?? data.destinationAccountId)?.toString().trim();
+    const destinationAccountId = destinationAccountIdRaw && destinationAccountIdRaw.length > 0 ? destinationAccountIdRaw : null;
+    const categoryIdRaw = (data.category_id ?? data.categoryId)?.toString().trim();
+    let categoryId = categoryIdRaw && categoryIdRaw.length > 0 ? categoryIdRaw : null;
+
+    // Ensure source account exists
+    if (accountId && accountId.length > 0) {
+      await tx.account.upsert({
+        where: { id: accountId },
+        create: {
+          id: accountId,
+          userId,
+          name: data.account_name ?? 'Compte Principal',
+          type: 'CHECKING',
+          currency: data.currency ?? 'XOF',
+          initialBalance: BigInt(0),
+          version: 1,
+          deviceId,
+        },
+        update: {},
+      });
+    }
+
+    // Ensure destination account exists if transfer
+    if (destinationAccountId) {
+      await tx.account.upsert({
+        where: { id: destinationAccountId },
+        create: {
+          id: destinationAccountId,
+          userId,
+          name: 'Compte Bénéficiaire',
+          type: 'CHECKING',
+          currency: data.currency ?? 'XOF',
+          initialBalance: BigInt(0),
+          version: 1,
+          deviceId,
+        },
+        update: {},
+      });
+    }
+
+    // Check if category exists; if not, detach to avoid foreign key failure
+    if (categoryId) {
+      const cat = await tx.category.findUnique({ where: { id: categoryId } });
+      if (!cat) {
+        categoryId = null;
+      }
+    }
+
     // Upsert transaction as idempotent financial record
     await tx.transaction.upsert({
       where: { id: entityId },
       create: {
         id: entityId,
         userId,
-        accountId: data.account_id ?? data.accountId,
-        destinationAccountId: data.destination_account_id ?? data.destinationAccountId,
-        categoryId: data.category_id ?? data.categoryId,
+        accountId: accountId ?? 'default_account',
+        destinationAccountId,
+        categoryId,
         type: data.type ?? 'EXPENSE',
         amount: BigInt(data.amount ?? 0),
         currency: data.currency ?? 'XOF',
@@ -77,9 +128,9 @@ export class LedgerSyncService {
         deviceId,
       },
       update: {
-        accountId: data.account_id ?? data.accountId,
-        destinationAccountId: data.destination_account_id ?? data.destinationAccountId,
-        categoryId: data.category_id ?? data.categoryId,
+        accountId: accountId ?? 'default_account',
+        destinationAccountId,
+        categoryId,
         type: data.type ?? 'EXPENSE',
         amount: BigInt(data.amount ?? 0),
         currency: data.currency ?? 'XOF',
