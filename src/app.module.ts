@@ -11,6 +11,7 @@ import { FarModule } from './features/far/far.module';
 import { DebtModule } from './features/debt/debt.module';
 import { TaskModule } from './features/task/task.module';
 import { BackupsModule } from './features/backups/backups.module';
+import { SubscriptionModule } from './features/subscription/subscription.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { BackupsModule } from './features/backups/backups.module';
     DebtModule,
     TaskModule,
     BackupsModule,
+    SubscriptionModule,
   ],
   controllers: [AppController],
   providers: [AppService],

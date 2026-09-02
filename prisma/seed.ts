@@ -180,6 +180,103 @@ async function main() {
   }
 
   console.log(`✅ ${defaultCategories.length} catégories système créées/mises à jour avec succès sur le serveur.`);
+
+  console.log('🌱 Début du peuplement des plans d\'abonnement...');
+  const defaultPlans = [
+    {
+      code: 'FREE',
+      name: 'Gratuit',
+      description: 'L\'essentiel pour organiser son quotidien et gérer ses finances.',
+      price: BigInt(0),
+      currency: 'XOF',
+      duration: 1,
+      durationUnit: 'YEAR',
+      entitlements: {
+        TASKS_UNLIMITED: true,
+        REMINDERS: true,
+        RECURRENCES: true,
+        FAR_ACCOUNTS_LIMIT: 2,
+        DEBTS_ACTIVE_LIMIT: 5,
+        ADVANCED_REPORTS: false,
+        CLOUD_SYNC: true,
+        MAX_DEVICES: 1,
+        CLOUD_BACKUP: false,
+        EXPORT_DATA: false,
+        AI_ASSISTANT: false,
+      },
+    },
+    {
+      code: 'PREMIUM_MONTHLY',
+      name: 'Premium Mensuel',
+      description: 'Accès illimité à toutes les fonctionnalités de MonQuotidien.',
+      price: BigInt(1500),
+      currency: 'XOF',
+      duration: 1,
+      durationUnit: 'MONTH',
+      entitlements: {
+        TASKS_UNLIMITED: true,
+        REMINDERS: true,
+        RECURRENCES: true,
+        FAR_ACCOUNTS_LIMIT: null,
+        DEBTS_ACTIVE_LIMIT: null,
+        ADVANCED_REPORTS: true,
+        CLOUD_SYNC: true,
+        MAX_DEVICES: 5,
+        CLOUD_BACKUP: true,
+        EXPORT_DATA: true,
+        AI_ASSISTANT: true,
+      },
+    },
+    {
+      code: 'PREMIUM_YEARLY',
+      name: 'Premium Annuel',
+      description: 'Toutes les fonctionnalités avancées avec 2 mois offerts !',
+      price: BigInt(15000),
+      currency: 'XOF',
+      duration: 1,
+      durationUnit: 'YEAR',
+      entitlements: {
+        TASKS_UNLIMITED: true,
+        REMINDERS: true,
+        RECURRENCES: true,
+        FAR_ACCOUNTS_LIMIT: null,
+        DEBTS_ACTIVE_LIMIT: null,
+        ADVANCED_REPORTS: true,
+        CLOUD_SYNC: true,
+        MAX_DEVICES: 10,
+        CLOUD_BACKUP: true,
+        EXPORT_DATA: true,
+        AI_ASSISTANT: true,
+      },
+    },
+  ];
+
+  for (const plan of defaultPlans) {
+    await prisma.subscriptionPlan.upsert({
+      where: { code: plan.code },
+      create: {
+        code: plan.code,
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        duration: plan.duration,
+        durationUnit: plan.durationUnit,
+        isActive: true,
+        entitlements: plan.entitlements,
+      },
+      update: {
+        name: plan.name,
+        description: plan.description,
+        price: plan.price,
+        currency: plan.currency,
+        duration: plan.duration,
+        durationUnit: plan.durationUnit,
+        entitlements: plan.entitlements,
+      },
+    });
+  }
+  console.log('✅ Plans d\'abonnement créés/mis à jour avec succès.');
 }
 
 main()

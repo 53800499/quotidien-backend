@@ -66,6 +66,21 @@ enum SyncStatus {
   BLOCKED
 }
 
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  EXPIRED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  REFUNDED
+  CANCELLED
+}
+
 // --------------------------------------------------------
 // 1. AUTH & USERS
 // --------------------------------------------------------
@@ -98,6 +113,8 @@ model User {
   syncOperations  SyncOperation[]
   auditLogs       AuditLog[]
   backups         BackupMetadata[]
+  subscriptions   Subscription[]
+  payments        Payment[]
 
   @@map("users")
 }
@@ -521,3 +538,92 @@ model DebtPayment {
   @@index([debtId, paymentDate])
   @@map("debt_payments")
 }
+
+// --------------------------------------------------------
+// 6. SUBSCRIPTION & BILLING MODULE
+// --------------------------------------------------------
+
+model SubscriptionPlan {
+  id            String         @id @default(uuid())
+  code          String         @unique // FREE, PREMIUM_MONTHLY, PREMIUM_YEARLY
+  name          String
+  description   String?
+  price         BigInt         @default(0) // En unités XOF (1500 XOF, 15000 XOF)
+  currency      String         @default("XOF")
+  duration      Int            @default(1)
+  durationUnit  String         @default("MONTH") // DAY, MONTH, YEAR
+  isActive      Boolean        @default(true) @map("is_active")
+  entitlements  Json           // Entitlements et quotas JSON
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  subscriptions Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                 String             @id @default(uuid())
+  userId             String             @map("user_id")
+  planId             String             @map("plan_id")
+  status             SubscriptionStatus @default(ACTIVE)
+
+  startedAt          DateTime           @default(now()) @map("started_at")
+  currentPeriodStart DateTime           @default(now()) @map("current_period_start")
+  currentPeriodEnd   DateTime?          @map("current_period_end") // null pour FREE
+
+  cancelAtPeriodEnd  Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt        DateTime?          @map("cancelled_at")
+  lastVerifiedAt     DateTime           @default(now()) @map("last_verified_at")
+
+  customEntitlements Json?              @map("custom_entitlements")
+
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan               SubscriptionPlan   @relation(fields: [planId], references: [id], onDelete: Restrict)
+  payments           Payment[]
+  events             SubscriptionEvent[]
+
+  @@index([userId, status])
+  @@map("subscriptions")
+}
+
+model Payment {
+  id                    String        @id @default(uuid())
+  userId                String        @map("user_id")
+  subscriptionId        String?       @map("subscription_id")
+
+  provider              String        // FEDAPAY, MANUAL, GOOGLE_PLAY
+  providerTransactionId String?       @unique @map("provider_transaction_id")
+
+  amount                BigInt
+  currency              String        @default("XOF")
+  status                PaymentStatus @default(PENDING)
+  metadata              Json?
+
+  paidAt                DateTime?     @map("paid_at")
+  createdAt             DateTime      @default(now()) @map("created_at")
+  updatedAt             DateTime      @updatedAt @map("updated_at")
+
+  user                  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscription          Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@map("payments")
+}
+
+model SubscriptionEvent {
+  id             String       @id @default(uuid())
+  subscriptionId String       @map("subscription_id")
+  eventType      String       // CREATED, UPGRADED, RENEWED, EXPIRED, CANCELLED
+  details        Json?
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_events")
+}
+
