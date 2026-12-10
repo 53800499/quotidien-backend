@@ -36,7 +36,7 @@ export class SubscriptionPlanResponseDto {
   @ApiProperty({ example: 'Accès illimité à toutes les fonctionnalités' })
   description?: string;
 
-  @ApiProperty({ example: '1500' })
+  @ApiProperty({ example: '1000' })
   price: string;
 
   @ApiProperty({ example: 'XOF' })

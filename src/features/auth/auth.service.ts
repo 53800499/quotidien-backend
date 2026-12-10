@@ -2,8 +2,10 @@ import { Injectable, ConflictException, UnauthorizedException, NotFoundException
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
+import { UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RegisterDto, LoginDto, RefreshTokenDto, AuthResponseDto } from './dto/auth.dto';
+import { isSuperAdminEmail } from './constants/super-admin.constant';
 
 @Injectable()
 export class AuthService {
@@ -42,12 +44,16 @@ export class AuthService {
     const salt = await bcrypt.genSalt(10);
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
+    const normalizedEmail = dto.email?.toLowerCase().trim();
+    const role = isSuperAdminEmail(normalizedEmail) ? UserRole.SUPER_ADMIN : UserRole.USER;
+
     const user = await this.prisma.user.create({
       data: {
         id: dto.id ?? undefined,
         name: dto.name.trim(),
-        email: dto.email?.toLowerCase().trim(),
+        email: normalizedEmail,
         phone: dto.phone?.trim(),
+        role,
         passwordHash,
         defaultCurrency: dto.defaultCurrency ?? 'XOF',
         timezone: dto.timezone ?? 'Africa/Porto-Novo',
@@ -89,23 +95,32 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants incorrects');
     }
 
+    // Promotion automatique du Super Admin désigné si nécessaire
+    let resolvedUser = user;
+    if (isSuperAdminEmail(user.email) && user.role !== UserRole.SUPER_ADMIN) {
+      resolvedUser = await this.prisma.user.update({
+        where: { id: user.id },
+        data: { role: UserRole.SUPER_ADMIN },
+      });
+    }
+
     // Si deviceId fourni, mettre à jour le timestamp
     if (dto.deviceId) {
       await this.prisma.device.upsert({
         where: { id: dto.deviceId },
         create: {
           id: dto.deviceId,
-          userId: user.id,
+          userId: resolvedUser.id,
           lastSyncAt: new Date(),
         },
         update: {
-          userId: user.id,
+          userId: resolvedUser.id,
           lastSyncAt: new Date(),
         },
       });
     }
 
-    return this.generateTokensAndSession(user);
+    return this.generateTokensAndSession(resolvedUser);
   }
 
   /**
@@ -149,10 +164,15 @@ export class AuthService {
    * Génération de la paire Access/Refresh Token et enregistrement en DB
    */
   private async generateTokensAndSession(user: any): Promise<AuthResponseDto> {
+    const resolvedRole = isSuperAdminEmail(user.email)
+      ? UserRole.SUPER_ADMIN
+      : (user.role ?? UserRole.USER);
+
     const payload = {
       sub: user.id,
       email: user.email,
       phone: user.phone,
+      role: resolvedRole,
     };
 
     const accessToken = this.jwtService.sign(payload, {
@@ -184,6 +204,7 @@ export class AuthService {
         name: user.name,
         email: user.email,
         phone: user.phone,
+        role: resolvedRole,
         defaultCurrency: user.defaultCurrency,
         timezone: user.timezone,
         createdAt: user.createdAt,

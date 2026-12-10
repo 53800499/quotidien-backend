@@ -132,7 +132,7 @@ export class FedaPayService {
       // Pour les tests locaux : si mock, on valide comme 'approved'
       return {
         status: 'approved',
-        amount: 1500,
+        amount: 1000,
       };
     }
 

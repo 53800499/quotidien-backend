@@ -40,7 +40,7 @@ describe('SubscriptionService', () => {
     code: 'PREMIUM_MONTHLY',
     name: 'Premium Mensuel',
     description: 'Offre premium',
-    price: BigInt(1500),
+    price: BigInt(1000),
     currency: 'XOF',
     duration: 1,
     durationUnit: 'MONTH',
@@ -91,7 +91,7 @@ describe('SubscriptionService', () => {
       }),
       verifyTransaction: jest.fn().mockResolvedValue({
         status: 'approved',
-        amount: 1500,
+        amount: 1000,
       }),
     };
 

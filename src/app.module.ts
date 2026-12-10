@@ -12,6 +12,7 @@ import { DebtModule } from './features/debt/debt.module';
 import { TaskModule } from './features/task/task.module';
 import { BackupsModule } from './features/backups/backups.module';
 import { SubscriptionModule } from './features/subscription/subscription.module';
+import { AgendaModule } from './features/agenda/agenda.module';
 
 @Module({
   imports: [
@@ -29,6 +30,7 @@ import { SubscriptionModule } from './features/subscription/subscription.module'
     TaskModule,
     BackupsModule,
     SubscriptionModule,
+    AgendaModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -80,6 +80,9 @@ export class UserProfileResponseDto {
   @ApiPropertyOptional({ example: '+22997000000' })
   phone?: string;
 
+  @ApiProperty({ example: 'USER', enum: ['USER', 'SUPER_ADMIN'] })
+  role: string;
+
   @ApiProperty({ example: 'XOF' })
   defaultCurrency: string;
 

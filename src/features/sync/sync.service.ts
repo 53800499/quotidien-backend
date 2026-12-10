@@ -206,6 +206,68 @@ export class SyncService {
             deletedAt: op.operation === 'DELETE' ? new Date() : null,
           },
         });
+      } else if (entity === 'calendar_event') {
+        await tx.calendarEvent.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            title: data.title ?? 'Événement',
+            description: data.description ?? null,
+            location: data.location ?? null,
+            startAt: new Date(data.start_at ?? data.startAt ?? new Date()),
+            endAt: new Date(data.end_at ?? data.endAt ?? data.start_at ?? data.startAt ?? new Date()),
+            isAllDay: Boolean(data.is_all_day ?? data.isAllDay ?? false),
+            category: data.category ?? 'PERSONAL',
+            color: data.color ?? '0xFF6366F1',
+            reminderMinutesBefore:
+              data.reminder_minutes_before ?? data.reminderMinutesBefore ?? null,
+            recurrenceFrequency:
+              data.recurrence_frequency ?? data.recurrenceFrequency ?? 'NONE',
+            recurrenceEndDate:
+              data.recurrence_end_date || data.recurrenceEndDate
+                ? new Date(data.recurrence_end_date ?? data.recurrenceEndDate)
+                : null,
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            title: data.title ?? undefined,
+            description: data.description !== undefined ? data.description : undefined,
+            location: data.location !== undefined ? data.location : undefined,
+            startAt:
+              data.start_at || data.startAt
+                ? new Date(data.start_at ?? data.startAt)
+                : undefined,
+            endAt:
+              data.end_at || data.endAt
+                ? new Date(data.end_at ?? data.endAt)
+                : undefined,
+            isAllDay:
+              data.is_all_day !== undefined || data.isAllDay !== undefined
+                ? Boolean(data.is_all_day ?? data.isAllDay)
+                : undefined,
+            category: data.category ?? undefined,
+            color: data.color ?? undefined,
+            reminderMinutesBefore:
+              data.reminder_minutes_before !== undefined ||
+              data.reminderMinutesBefore !== undefined
+                ? (data.reminder_minutes_before ?? data.reminderMinutesBefore)
+                : undefined,
+            recurrenceFrequency:
+              data.recurrence_frequency ?? data.recurrenceFrequency ?? undefined,
+            recurrenceEndDate:
+              data.recurrence_end_date !== undefined ||
+              data.recurrenceEndDate !== undefined
+                ? (data.recurrence_end_date ?? data.recurrenceEndDate)
+                  ? new Date(data.recurrence_end_date ?? data.recurrenceEndDate)
+                  : null
+                : undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
       } else if (entity === 'budget') {
         let categoryId = (data.category_id ?? data.categoryId)?.toString().trim();
         if (categoryId && categoryId.length > 0) {
@@ -436,6 +498,7 @@ export class SyncService {
         tasks,
         persons,
         debts,
+        calendarEvents,
       ] = await Promise.all([
         this.prisma.category.findMany({
           where: { OR: [{ userId }, { isSystem: true }], deletedAt: null },
@@ -465,6 +528,9 @@ export class SyncService {
         this.prisma.debt.findMany({
           where: { userId, deletedAt: null },
           include: { payments: { where: { deletedAt: null } } },
+        }),
+        this.prisma.calendarEvent.findMany({
+          where: { userId, deletedAt: null },
         }),
       ]);
 
@@ -755,6 +821,37 @@ export class SyncService {
             serverTimestamp: p.createdAt,
           });
         }
+      }
+
+      // 10. Calendar Events (Agenda)
+      for (const ev of calendarEvents) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'calendar_event',
+          entityId: ev.id,
+          operation: 'CREATE',
+          data: {
+            id: ev.id,
+            user_id: ev.userId,
+            title: ev.title,
+            description: ev.description,
+            location: ev.location,
+            start_at: ev.startAt.toISOString(),
+            end_at: ev.endAt.toISOString(),
+            is_all_day: ev.isAllDay ? 1 : 0,
+            category: ev.category,
+            color: ev.color,
+            reminder_minutes_before: ev.reminderMinutesBefore,
+            recurrence_frequency: ev.recurrenceFrequency,
+            recurrence_end_date: ev.recurrenceEndDate
+              ? ev.recurrenceEndDate.toISOString()
+              : null,
+            version: ev.version,
+            created_at: ev.createdAt.toISOString(),
+            updated_at: ev.updatedAt.toISOString(),
+          },
+          serverTimestamp: ev.createdAt,
+        });
       }
 
       changes = [...snapshotChanges, ...changes];

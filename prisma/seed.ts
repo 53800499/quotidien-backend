@@ -1,4 +1,4 @@
-import { PrismaClient, CategoryType } from '@prisma/client';
+import { PrismaClient, CategoryType, UserRole } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
@@ -209,7 +209,7 @@ async function main() {
       code: 'PREMIUM_MONTHLY',
       name: 'Premium Mensuel',
       description: 'Accès illimité à toutes les fonctionnalités de MonQuotidien.',
-      price: BigInt(1500),
+      price: BigInt(1000),
       currency: 'XOF',
       duration: 1,
       durationUnit: 'MONTH',
@@ -231,7 +231,7 @@ async function main() {
       code: 'PREMIUM_YEARLY',
       name: 'Premium Annuel',
       description: 'Toutes les fonctionnalités avancées avec 2 mois offerts !',
-      price: BigInt(15000),
+      price: BigInt(10000),
       currency: 'XOF',
       duration: 1,
       durationUnit: 'YEAR',
@@ -277,6 +277,19 @@ async function main() {
     });
   }
   console.log('✅ Plans d\'abonnement créés/mis à jour avec succès.');
+
+  const superAdminEmail = (process.env.SUPER_ADMIN_EMAIL || 'bassirousikirou59@gmail.com')
+    .trim()
+    .toLowerCase();
+  const promoted = await prisma.user.updateMany({
+    where: { email: superAdminEmail },
+    data: { role: UserRole.SUPER_ADMIN },
+  });
+  if (promoted.count > 0) {
+    console.log(`✅ Compte Super Admin promu : ${superAdminEmail}`);
+  } else {
+    console.log(`ℹ️ Compte Super Admin (${superAdminEmail}) non encore inscrit — il sera promu automatiquement à sa création/connexion.`);
+  }
 }
 
 main()
