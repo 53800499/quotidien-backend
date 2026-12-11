@@ -137,4 +137,79 @@ export class AgendaService {
 
     return { deleted: true, id };
   }
+
+  /**
+   * Liste toutes les catégories d'événements actives de l'utilisateur
+   */
+  async listCategories(userId: string) {
+    return this.prisma.eventCategory.findMany({
+      where: { userId, deletedAt: null },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  /**
+   * Réconciliation complète des catégories d'événements entre appareils (correspondance absolue)
+   */
+  async reconcileCategories(
+    userId: string,
+    localCategories: Array<{
+      id: string;
+      name: string;
+      icon?: string;
+      color?: string;
+      isDefault?: boolean;
+      updatedAt?: string;
+    }>,
+  ) {
+    const existingAll = await this.prisma.eventCategory.findMany({
+      where: { userId },
+    });
+    const existingById = new Map(existingAll.map((c) => [c.id, c]));
+
+    for (const local of localCategories) {
+      if (!local.id || !local.name) continue;
+      const serverRow = existingById.get(local.id);
+      const localUpdated = local.updatedAt
+        ? new Date(local.updatedAt)
+        : new Date(0);
+
+      if (!serverRow) {
+        await this.prisma.eventCategory.create({
+          data: {
+            id: local.id,
+            userId,
+            name: local.name.trim(),
+            icon: local.icon ?? 'event_note',
+            color: local.color ?? '0xFF6366F1',
+            isDefault: Boolean(local.isDefault),
+            updatedAt: localUpdated > new Date(0) ? localUpdated : new Date(),
+          },
+        });
+      } else if (
+        serverRow.deletedAt === null &&
+        localUpdated > serverRow.updatedAt
+      ) {
+        await this.prisma.eventCategory.update({
+          where: { userId_id: { userId, id: local.id } },
+          data: {
+            name: local.name.trim(),
+            icon: local.icon ?? serverRow.icon,
+            color: local.color ?? serverRow.color,
+            version: { increment: 1 },
+          },
+        });
+      }
+    }
+
+    const finalAll = await this.prisma.eventCategory.findMany({
+      where: { userId },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+    });
+
+    return {
+      categories: finalAll.filter((c) => c.deletedAt === null),
+      deletedIds: finalAll.filter((c) => c.deletedAt !== null).map((c) => c.id),
+    };
+  }
 }

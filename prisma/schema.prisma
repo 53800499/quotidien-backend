@@ -649,7 +649,7 @@ model SubscriptionEvent {
 // --------------------------------------------------------
 
 model EventCategory {
-  id        String    @id
+  id        String    @map("id")
   userId    String    @map("user_id")
   name      String
   icon      String    @default("event_note")
@@ -663,6 +663,7 @@ model EventCategory {
 
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@id([userId, id])
   @@index([userId])
   @@map("event_categories")
 }

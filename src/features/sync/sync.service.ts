@@ -208,7 +208,7 @@ export class SyncService {
         });
       } else if (entity === 'event_category' || entity === 'eventcategory') {
         await tx.eventCategory.upsert({
-          where: { id: op.entityId },
+          where: { userId_id: { userId, id: op.entityId } },
           create: {
             id: op.entityId,
             userId,

@@ -16,6 +16,7 @@ import { AgendaService } from './agenda.service';
 import {
   CreateCalendarEventDto,
   QueryCalendarEventsDto,
+  ReconcileEventCategoriesDto,
   UpdateCalendarEventDto,
 } from './dto/calendar-event.dto';
 
@@ -61,5 +62,23 @@ export class AgendaController {
     @Param('id') id: string,
   ) {
     return this.agendaService.deleteEvent(userId, id);
+  }
+
+  @Get('categories')
+  @ApiOperation({ summary: 'Lister les catégories d\'événements de l\'utilisateur' })
+  async listCategories(@CurrentUser('id') userId: string) {
+    return this.agendaService.listCategories(userId);
+  }
+
+  @Post('categories/sync')
+  @ApiOperation({ summary: 'Réconcilier les catégories d\'événements entre appareils' })
+  async reconcileCategories(
+    @CurrentUser('id') userId: string,
+    @Body() dto: ReconcileEventCategoriesDto,
+  ) {
+    return this.agendaService.reconcileCategories(
+      userId,
+      dto.categories ?? [],
+    );
   }
 }
