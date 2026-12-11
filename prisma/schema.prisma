@@ -131,6 +131,7 @@ model User {
   subscriptions   Subscription[]
   payments        Payment[]
   calendarEvents  CalendarEvent[]
+  eventCategories EventCategory[]
 
   @@map("users")
 }
@@ -647,27 +648,46 @@ model SubscriptionEvent {
 // 7. AGENDA & CALENDAR MODULE
 // --------------------------------------------------------
 
+model EventCategory {
+  id        String    @id
+  userId    String    @map("user_id")
+  name      String
+  icon      String    @default("event_note")
+  color     String    @default("0xFF6366F1")
+  isDefault Boolean   @default(false) @map("is_default")
+  version   Int       @default(1)
+  deviceId  String?   @map("device_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  deletedAt DateTime? @map("deleted_at")
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("event_categories")
+}
+
 model CalendarEvent {
-  id                    String                @id
-  userId                String                @map("user_id")
+  id                    String    @id
+  userId                String    @map("user_id")
   title                 String
   description           String?
   location              String?
-  startAt               DateTime              @map("start_at")
-  endAt                 DateTime              @map("end_at")
-  isAllDay              Boolean               @default(false) @map("is_all_day")
-  category              CalendarEventCategory @default(PERSONAL)
-  color                 String                @default("0xFF6366F1")
-  reminderMinutesBefore Int?                  @map("reminder_minutes_before")
-  recurrenceFrequency   String                @default("NONE") @map("recurrence_frequency") // NONE, DAILY, WEEKLY, MONTHLY, YEARLY
-  recurrenceEndDate     DateTime?             @map("recurrence_end_date")
-  version               Int                   @default(1)
-  deviceId              String?               @map("device_id")
-  createdAt             DateTime              @default(now()) @map("created_at")
-  updatedAt             DateTime              @updatedAt @map("updated_at")
-  deletedAt             DateTime?             @map("deleted_at")
+  startAt               DateTime  @map("start_at")
+  endAt                 DateTime  @map("end_at")
+  isAllDay              Boolean   @default(false) @map("is_all_day")
+  category              String    @default("PERSONAL")
+  color                 String    @default("0xFF6366F1")
+  reminderMinutesBefore Int?      @map("reminder_minutes_before")
+  recurrenceFrequency   String    @default("NONE") @map("recurrence_frequency") // NONE, DAILY, WEEKLY, MONTHLY, YEARLY
+  recurrenceEndDate     DateTime? @map("recurrence_end_date")
+  version               Int       @default(1)
+  deviceId              String?   @map("device_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+  deletedAt             DateTime? @map("deleted_at")
 
-  user                  User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, startAt])
   @@index([userId, endAt])

@@ -206,6 +206,32 @@ export class SyncService {
             deletedAt: op.operation === 'DELETE' ? new Date() : null,
           },
         });
+      } else if (entity === 'event_category' || entity === 'eventcategory') {
+        await tx.eventCategory.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            name: data.name ?? 'Catégorie',
+            icon: data.icon ?? data.iconKey ?? 'event_note',
+            color: data.color ?? '0xFF6366F1',
+            isDefault: Boolean(data.is_default ?? data.isDefault ?? false),
+            version: data.version ?? 1,
+            deviceId,
+          },
+          update: {
+            name: data.name ?? undefined,
+            icon: data.icon ?? data.iconKey ?? undefined,
+            color: data.color ?? undefined,
+            isDefault:
+              data.is_default !== undefined || data.isDefault !== undefined
+                ? Boolean(data.is_default ?? data.isDefault)
+                : undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
       } else if (entity === 'calendar_event') {
         await tx.calendarEvent.upsert({
           where: { id: op.entityId },
@@ -499,6 +525,7 @@ export class SyncService {
         persons,
         debts,
         calendarEvents,
+        eventCategories,
       ] = await Promise.all([
         this.prisma.category.findMany({
           where: { OR: [{ userId }, { isSystem: true }], deletedAt: null },
@@ -530,6 +557,9 @@ export class SyncService {
           include: { payments: { where: { deletedAt: null } } },
         }),
         this.prisma.calendarEvent.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.eventCategory.findMany({
           where: { userId, deletedAt: null },
         }),
       ]);
@@ -823,7 +853,29 @@ export class SyncService {
         }
       }
 
-      // 10. Calendar Events (Agenda)
+      // 10. Event Categories (Agenda) — pulled BEFORE calendar_events
+      for (const ec of eventCategories) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'event_category',
+          entityId: ec.id,
+          operation: 'CREATE',
+          data: {
+            id: ec.id,
+            user_id: ec.userId,
+            name: ec.name,
+            icon: ec.icon,
+            color: ec.color,
+            is_default: ec.isDefault ? 1 : 0,
+            version: ec.version,
+            created_at: ec.createdAt.toISOString(),
+            updated_at: ec.updatedAt.toISOString(),
+          },
+          serverTimestamp: ec.createdAt,
+        });
+      }
+
+      // 11. Calendar Events (Agenda)
       for (const ev of calendarEvents) {
         snapshotChanges.push({
           serverSeq: '0',

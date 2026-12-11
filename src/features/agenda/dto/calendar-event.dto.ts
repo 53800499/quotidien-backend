@@ -10,7 +10,6 @@ import {
   Min,
 } from 'class-validator';
 import { Type } from 'class-transformer';
-import { CalendarEventCategory } from '@prisma/client';
 
 export class CreateCalendarEventDto {
   @ApiPropertyOptional({ description: 'UUID généré côté client (offline-first)' })
@@ -47,12 +46,12 @@ export class CreateCalendarEventDto {
   isAllDay?: boolean = false;
 
   @ApiPropertyOptional({
-    enum: CalendarEventCategory,
-    default: CalendarEventCategory.PERSONAL,
+    description: 'ID ou code de catégorie (ex: MEETING, WORK, PERSONAL ou UUID personnalisé)',
+    default: 'PERSONAL',
   })
   @IsOptional()
-  @IsEnum(CalendarEventCategory)
-  category?: CalendarEventCategory = CalendarEventCategory.PERSONAL;
+  @IsString()
+  category?: string = 'PERSONAL';
 
   @ApiPropertyOptional({ description: 'Couleur hex (format Flutter 0xFF...)', default: '0xFF6366F1' })
   @IsOptional()
@@ -116,10 +115,10 @@ export class UpdateCalendarEventDto {
   @IsBoolean()
   isAllDay?: boolean;
 
-  @ApiPropertyOptional({ enum: CalendarEventCategory })
+  @ApiPropertyOptional({ description: 'ID ou code de catégorie' })
   @IsOptional()
-  @IsEnum(CalendarEventCategory)
-  category?: CalendarEventCategory;
+  @IsString()
+  category?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -155,8 +154,8 @@ export class QueryCalendarEventsDto {
   @IsDateString()
   to?: string;
 
-  @ApiPropertyOptional({ enum: CalendarEventCategory })
+  @ApiPropertyOptional({ description: 'ID ou code de catégorie' })
   @IsOptional()
-  @IsEnum(CalendarEventCategory)
-  category?: CalendarEventCategory;
+  @IsString()
+  category?: string;
 }
