@@ -4,6 +4,7 @@ import { AuthService } from './auth.service';
 import { RegisterDto, LoginDto, RefreshTokenDto, AuthResponseDto, UserProfileResponseDto } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { CurrentUser } from './decorators/current-user.decorator';
+import { RateLimit } from '../../common/guards/rate-limit.guard';
 
 @ApiTags('Auth & Security')
 @Controller('auth')
@@ -11,6 +12,7 @@ export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   @Post('register')
+  @RateLimit(5, 60)
   @ApiOperation({ summary: 'Créer un nouveau compte utilisateur' })
   @ApiResponse({ status: 201, description: 'Compte créé avec succès', type: AuthResponseDto })
   @ApiResponse({ status: 409, description: 'Email ou numéro de téléphone déjà utilisé' })
@@ -19,6 +21,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @RateLimit(10, 60)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Connexion utilisateur et émission de tokens' })
   @ApiResponse({ status: 200, description: 'Authentification réussie', type: AuthResponseDto })
@@ -28,6 +31,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @RateLimit(20, 60)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Renouveler l\'access token avec rotation de refresh token' })
   @ApiResponse({ status: 200, description: 'Nouveaux tokens générés' })

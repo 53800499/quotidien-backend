@@ -20,6 +20,7 @@ import {
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import { RateLimit } from '../../../common/guards/rate-limit.guard';
 import { ScheduleIntegratorService } from './services/schedule-integrator.service';
 import { CommitScheduleImportDto } from './dto/schedule-import.dto';
 
@@ -31,6 +32,7 @@ export class ScheduleImportController {
   constructor(private readonly integrator: ScheduleIntegratorService) {}
 
   @Post('analyze')
+  @RateLimit(10, 60)
   @HttpCode(HttpStatus.OK)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({

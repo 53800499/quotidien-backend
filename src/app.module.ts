@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -14,6 +15,7 @@ import { BackupsModule } from './features/backups/backups.module';
 import { SubscriptionModule } from './features/subscription/subscription.module';
 import { AgendaModule } from './features/agenda/agenda.module';
 import { GoalsModule } from './features/goals/goals.module';
+import { RateLimitGuard } from './common/guards/rate-limit.guard';
 
 @Module({
   imports: [
@@ -35,6 +37,12 @@ import { GoalsModule } from './features/goals/goals.module';
     GoalsModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
+  ],
 })
 export class AppModule {}
