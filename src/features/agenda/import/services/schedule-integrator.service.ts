@@ -105,7 +105,9 @@ export class ScheduleIntegratorService {
       );
     }
 
-    const deviceId = dto.deviceId || 'schedule_importer';
+    // Toujours utiliser un device virtuel dédié afin que SyncService.pull() ne filtre pas
+    // ces événements lors de la synchronisation sur l'appareil qui vient d'importer !
+    const deviceId = 'schedule_importer';
 
     const createdEvents = await this.prisma.$transaction(async (tx) => {
       // S'assurer que le device virtuel existe pour la table sync_operations
@@ -198,6 +200,25 @@ export class ScheduleIntegratorService {
       status: 'COMMITTED',
       importedCount: createdEvents.length,
       message: `${createdEvents.length} événement(s) intégré(s) dans votre agenda.`,
+      events: createdEvents.map((saved) => ({
+        id: saved.id,
+        user_id: userId,
+        title: saved.title,
+        description: saved.description,
+        location: saved.location,
+        start_at: saved.startAt.toISOString(),
+        end_at: saved.endAt.toISOString(),
+        is_all_day: saved.isAllDay ? 1 : 0,
+        category: saved.category,
+        color: saved.color,
+        reminder_minutes_before: saved.reminderMinutesBefore,
+        recurrence_frequency: saved.recurrenceFrequency,
+        recurrence_end_date: saved.recurrenceEndDate?.toISOString() ?? null,
+        version: saved.version,
+        created_at: saved.createdAt.toISOString(),
+        updated_at: saved.updatedAt.toISOString(),
+        deleted_at: null,
+      })),
     };
   }
 
@@ -267,6 +288,7 @@ export class ScheduleIntegratorService {
       importId: record.id,
       status: 'ROLLED_BACK',
       removedCount: record.events.length,
+      removedEventIds: record.events.map((e) => e.id),
       message: `Importation annulée : ${record.events.length} événement(s) retiré(s) de votre agenda.`,
     };
   }
@@ -291,5 +313,54 @@ export class ScheduleIntegratorService {
         rolledBackAt: true,
       },
     });
+  }
+
+  /**
+   * Supprime une entrée spécifique de l'historique des importations
+   * (conserve les événements déjà intégrés à l'agenda en détachant simplement importId).
+   */
+  async deleteImportHistoryItem(userId: string, importId: string) {
+    const record = await this.prisma.scheduleImport.findFirst({
+      where: { id: importId, userId },
+    });
+    if (!record) {
+      throw new NotFoundException('Entrée d\'historique introuvable.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.calendarEvent.updateMany({
+        where: { importId: record.id, userId },
+        data: { importId: null },
+      });
+      await tx.scheduleImport.delete({
+        where: { id: record.id },
+      });
+    });
+
+    return {
+      deletedId: record.id,
+      message: 'Entrée supprimée de l\'historique des importations.',
+    };
+  }
+
+  /**
+   * Vide tout l'historique des importations de l'utilisateur
+   * (conserve les événements déjà intégrés à l'agenda).
+   */
+  async clearImportHistory(userId: string) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.calendarEvent.updateMany({
+        where: { userId, importId: { not: null } },
+        data: { importId: null },
+      });
+      return tx.scheduleImport.deleteMany({
+        where: { userId },
+      });
+    });
+
+    return {
+      deletedCount: result.count,
+      message: `${result.count} entrée(s) supprimée(s) de l'historique.`,
+    };
   }
 }

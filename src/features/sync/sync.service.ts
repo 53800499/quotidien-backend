@@ -94,6 +94,19 @@ export class SyncService {
             status: 'PROCESSED',
             serverSeq: result.serverSeq.toString(),
           });
+        } else if (category === EntitySyncCategory.GOAL_PROGRESS_EVENT) {
+          // Événement append-only du module Objectifs (check-in, occurrence d'habitude, snapshot, révision cible)
+          // Strictement séparé du grand livre financier (LedgerSyncService)
+          const result = await this.applyGoalProgressEventOperation(
+            userId,
+            dto.deviceId,
+            op,
+          );
+          processed.push({
+            operationId: op.operationId,
+            status: 'PROCESSED',
+            serverSeq: result.serverSeq.toString(),
+          });
         } else {
           // Métadonnées modifiables (Catégories, Tâches, Budgets, Comptes, Contacts)
           const result = await this.applyMetadataOperation(userId, dto.deviceId, op);
@@ -462,6 +475,171 @@ export class SyncService {
             deletedAt: op.operation === 'DELETE' ? new Date() : null,
           },
         });
+      } else if (entity === 'goal') {
+        await tx.goal.upsert({
+          where: { id: op.entityId },
+          create: {
+            id: op.entityId,
+            userId,
+            title: data.title ?? 'Objectif',
+            description: data.description ?? null,
+            category: (data.category ?? 'FINANCE').toUpperCase(),
+            trackingMode: (
+              data.tracking_mode ??
+              data.trackingMode ??
+              'AUTO_VERIFIED'
+            ).toUpperCase(),
+            horizon: (data.horizon ?? 'ANNUAL').toUpperCase(),
+            financeRule: data.finance_rule ?? data.financeRule ?? null,
+            startDate: new Date(
+              data.start_date ?? data.startDate ?? new Date(),
+            ),
+            targetDate: new Date(
+              data.target_date ?? data.targetDate ?? new Date(),
+            ),
+            targetValue: BigInt(
+              Math.round(Number(data.target_value ?? data.targetValue ?? 1)),
+            ),
+            unit: data.unit ?? 'XOF',
+            currency: data.currency ?? 'XOF',
+            color: data.color ?? '0xFF10B981',
+            icon: data.icon ?? 'flag_rounded',
+            linkedAccountId:
+              data.linked_account_id ?? data.linkedAccountId ?? null,
+            linkedCategoryId:
+              data.linked_category_id ?? data.linkedCategoryId ?? null,
+            linkedDebtId: data.linked_debt_id ?? data.linkedDebtId ?? null,
+            linkedTaskListId:
+              data.linked_task_list_id ?? data.linkedTaskListId ?? null,
+            linkedEventCategoryId:
+              data.linked_event_category_id ??
+              data.linkedEventCategoryId ??
+              null,
+            status: (data.status ?? 'ACTIVE').toUpperCase(),
+            version: data.version ?? 1,
+            deviceId,
+            archivedAt:
+              data.archived_at || data.archivedAt
+                ? new Date(data.archived_at ?? data.archivedAt)
+                : null,
+          },
+          update: {
+            title: data.title ?? undefined,
+            description: data.description ?? undefined,
+            horizon: data.horizon ? data.horizon.toUpperCase() : undefined,
+            financeRule:
+              data.finance_rule !== undefined || data.financeRule !== undefined
+                ? (data.finance_rule ?? data.financeRule)
+                : undefined,
+            startDate:
+              data.start_date || data.startDate
+                ? new Date(data.start_date ?? data.startDate)
+                : undefined,
+            targetDate:
+              data.target_date || data.targetDate
+                ? new Date(data.target_date ?? data.targetDate)
+                : undefined,
+            targetValue:
+              data.target_value !== undefined || data.targetValue !== undefined
+                ? BigInt(
+                    Math.round(Number(data.target_value ?? data.targetValue)),
+                  )
+                : undefined,
+            unit: data.unit ?? undefined,
+            color: data.color ?? undefined,
+            icon: data.icon ?? undefined,
+            status: data.status ? data.status.toUpperCase() : undefined,
+            archivedAt:
+              data.archived_at || data.archivedAt
+                ? new Date(data.archived_at ?? data.archivedAt)
+                : undefined,
+            linkedAccountId:
+              data.linked_account_id !== undefined ||
+              data.linkedAccountId !== undefined
+                ? (data.linked_account_id ?? data.linkedAccountId)
+                : undefined,
+            linkedCategoryId:
+              data.linked_category_id !== undefined ||
+              data.linkedCategoryId !== undefined
+                ? (data.linked_category_id ?? data.linkedCategoryId)
+                : undefined,
+            linkedDebtId:
+              data.linked_debt_id !== undefined ||
+              data.linkedDebtId !== undefined
+                ? (data.linked_debt_id ?? data.linkedDebtId)
+                : undefined,
+            linkedTaskListId:
+              data.linked_task_list_id !== undefined ||
+              data.linkedTaskListId !== undefined
+                ? (data.linked_task_list_id ?? data.linkedTaskListId)
+                : undefined,
+            linkedEventCategoryId:
+              data.linked_event_category_id !== undefined ||
+              data.linkedEventCategoryId !== undefined
+                ? (data.linked_event_category_id ?? data.linkedEventCategoryId)
+                : undefined,
+            version: { increment: 1 },
+            deviceId,
+            deletedAt: op.operation === 'DELETE' ? new Date() : null,
+          },
+        });
+      } else if (entity === 'goal_milestone') {
+        const goalId = data.goal_id ?? data.goalId;
+        if (goalId) {
+          await tx.goalMilestone.upsert({
+            where: { id: op.entityId },
+            create: {
+              id: op.entityId,
+              goalId,
+              userId,
+              title: data.title ?? 'Jalon',
+              weight: Number(data.weight ?? 1),
+              dueDate:
+                data.due_date || data.dueDate
+                  ? new Date(data.due_date ?? data.dueDate)
+                  : null,
+              linkedTaskId: data.linked_task_id ?? data.linkedTaskId ?? null,
+              isCompleted:
+                data.is_completed === 1 ||
+                data.is_completed === true ||
+                data.isCompleted === true,
+              completedAt:
+                data.completed_at || data.completedAt
+                  ? new Date(data.completed_at ?? data.completedAt)
+                  : null,
+              position: Number(data.position ?? 0),
+              version: data.version ?? 1,
+              deviceId,
+            },
+            update: {
+              title: data.title ?? undefined,
+              weight:
+                data.weight !== undefined ? Number(data.weight) : undefined,
+              dueDate:
+                data.due_date !== undefined || data.dueDate !== undefined
+                  ? data.due_date || data.dueDate
+                    ? new Date(data.due_date ?? data.dueDate)
+                    : null
+                  : undefined,
+              isCompleted:
+                data.is_completed !== undefined ||
+                data.isCompleted !== undefined
+                  ? data.is_completed === 1 ||
+                    data.is_completed === true ||
+                    data.isCompleted === true
+                  : undefined,
+              completedAt:
+                data.completed_at || data.completedAt
+                  ? new Date(data.completed_at ?? data.completedAt)
+                  : undefined,
+              position:
+                data.position !== undefined ? Number(data.position) : undefined,
+              version: { increment: 1 },
+              deviceId,
+              deletedAt: op.operation === 'DELETE' ? new Date() : null,
+            },
+          });
+        }
       }
 
       const syncOp = await tx.syncOperation.create({
@@ -479,6 +657,94 @@ export class SyncService {
       });
 
       return { isConflict: false, serverSeq: syncOp.serverSeq, message: undefined as string | undefined };
+    });
+  }
+
+  /**
+   * Traitement dédié, append-only et idempotent des événements de progression d'objectifs
+   * (check-ins, occurrences d'habitudes, snapshots, révisions de cible) — hors grand livre financier.
+   */
+  private async applyGoalProgressEventOperation(
+    userId: string,
+    deviceId: string,
+    op: any,
+  ) {
+    const data = op.data ?? {};
+    const logIdempotencyKey =
+      data.idempotency_key ?? data.idempotencyKey ?? op.idempotencyKey;
+
+    return this.prisma.$transaction(async (tx) => {
+      const goalId = data.goal_id ?? data.goalId;
+      if (goalId) {
+        const existingLog = await tx.goalProgressLog.findUnique({
+          where: { idempotencyKey: logIdempotencyKey },
+        });
+        if (!existingLog) {
+          await tx.goalProgressLog.create({
+            data: {
+              id: op.entityId,
+              goalId,
+              userId,
+              logType: (
+                data.log_type ??
+                data.logType ??
+                'CHECKIN'
+              ).toUpperCase(),
+              deltaValue: BigInt(
+                Math.round(Number(data.delta_value ?? data.deltaValue ?? 0)),
+              ),
+              computedTotal: BigInt(
+                Math.round(
+                  Number(data.computed_total ?? data.computedTotal ?? 0),
+                ),
+              ),
+              targetValueSnapshot:
+                data.target_value_snapshot != null ||
+                data.targetValueSnapshot != null
+                  ? BigInt(
+                      Math.round(
+                        Number(
+                          data.target_value_snapshot ??
+                            data.targetValueSnapshot,
+                        ),
+                      ),
+                    )
+                  : null,
+              percentageSnapshot:
+                data.percentage_snapshot ?? data.percentageSnapshot ?? null,
+              sourceEntity: data.source_entity ?? data.sourceEntity ?? 'MANUAL',
+              sourceEntityId:
+                data.source_entity_id ?? data.sourceEntityId ?? null,
+              sourceFingerprint:
+                data.source_fingerprint ?? data.sourceFingerprint ?? null,
+              periodKey: data.period_key ?? data.periodKey ?? null,
+              note: data.note ?? null,
+              metadata: data.metadata ?? undefined,
+              idempotencyKey: logIdempotencyKey,
+              deviceId,
+              loggedAt: new Date(
+                data.logged_at ?? data.loggedAt ?? new Date(),
+              ),
+            },
+          });
+        }
+      }
+
+      const syncOp = await tx.syncOperation.create({
+        data: {
+          userId,
+          deviceId,
+          idempotencyKey: op.idempotencyKey,
+          entity: op.entity.toUpperCase(),
+          entityId: op.entityId,
+          operation: op.operation.toUpperCase(),
+          payload: op.data,
+          clientTimestamp: new Date(op.clientTimestamp ?? new Date()),
+          status: 'PROCESSED',
+        },
+      });
+
+      return { serverSeq: syncOp.serverSeq };
     });
   }
 
@@ -526,6 +792,9 @@ export class SyncService {
         debts,
         calendarEvents,
         eventCategories,
+        goals,
+        goalMilestones,
+        goalProgressLogs,
       ] = await Promise.all([
         this.prisma.category.findMany({
           where: { OR: [{ userId }, { isSystem: true }], deletedAt: null },
@@ -561,6 +830,17 @@ export class SyncService {
         }),
         this.prisma.eventCategory.findMany({
           where: { userId, deletedAt: null },
+        }),
+        this.prisma.goal.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.goalMilestone.findMany({
+          where: { userId, deletedAt: null },
+        }),
+        this.prisma.goalProgressLog.findMany({
+          where: { userId },
+          orderBy: { loggedAt: 'desc' },
+          take: 250,
         }),
       ]);
 
@@ -903,6 +1183,101 @@ export class SyncService {
             updated_at: ev.updatedAt.toISOString(),
           },
           serverTimestamp: ev.createdAt,
+        });
+      }
+
+      // 12. Goals, Milestones & Progress Logs
+      for (const g of goals) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'goal',
+          entityId: g.id,
+          operation: 'CREATE',
+          data: {
+            id: g.id,
+            user_id: g.userId,
+            title: g.title,
+            description: g.description,
+            category: g.category,
+            tracking_mode: g.trackingMode,
+            horizon: g.horizon,
+            finance_rule: g.financeRule,
+            start_date: g.startDate.toISOString(),
+            target_date: g.targetDate.toISOString(),
+            target_value: Number(g.targetValue),
+            unit: g.unit,
+            currency: g.currency,
+            color: g.color,
+            icon: g.icon,
+            linked_account_id: g.linkedAccountId,
+            linked_category_id: g.linkedCategoryId,
+            linked_debt_id: g.linkedDebtId,
+            linked_task_list_id: g.linkedTaskListId,
+            linked_event_category_id: g.linkedEventCategoryId,
+            status: g.status,
+            version: g.version,
+            archived_at: g.archivedAt?.toISOString() ?? null,
+            created_at: g.createdAt.toISOString(),
+            updated_at: g.updatedAt.toISOString(),
+          },
+          serverTimestamp: g.createdAt,
+        });
+      }
+
+      for (const m of goalMilestones) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'goal_milestone',
+          entityId: m.id,
+          operation: 'CREATE',
+          data: {
+            id: m.id,
+            goal_id: m.goalId,
+            user_id: m.userId,
+            title: m.title,
+            weight: m.weight,
+            due_date: m.dueDate?.toISOString() ?? null,
+            linked_task_id: m.linkedTaskId,
+            is_completed: m.isCompleted ? 1 : 0,
+            completed_at: m.completedAt?.toISOString() ?? null,
+            position: m.position,
+            version: m.version,
+            created_at: m.createdAt.toISOString(),
+            updated_at: m.updatedAt.toISOString(),
+          },
+          serverTimestamp: m.createdAt,
+        });
+      }
+
+      for (const l of goalProgressLogs) {
+        snapshotChanges.push({
+          serverSeq: '0',
+          entity: 'goal_progress_log',
+          entityId: l.id,
+          operation: 'CREATE',
+          data: {
+            id: l.id,
+            goal_id: l.goalId,
+            user_id: l.userId,
+            log_type: l.logType,
+            delta_value: Number(l.deltaValue),
+            computed_total: Number(l.computedTotal),
+            target_value_snapshot:
+              l.targetValueSnapshot !== null
+                ? Number(l.targetValueSnapshot)
+                : null,
+            percentage_snapshot: l.percentageSnapshot,
+            source_entity: l.sourceEntity,
+            source_entity_id: l.sourceEntityId,
+            source_fingerprint: l.sourceFingerprint,
+            period_key: l.periodKey,
+            note: l.note,
+            metadata: l.metadata,
+            idempotency_key: l.idempotencyKey,
+            logged_at: l.loggedAt.toISOString(),
+            created_at: l.createdAt.toISOString(),
+          },
+          serverTimestamp: l.createdAt,
         });
       }
 

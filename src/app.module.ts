@@ -13,6 +13,7 @@ import { TaskModule } from './features/task/task.module';
 import { BackupsModule } from './features/backups/backups.module';
 import { SubscriptionModule } from './features/subscription/subscription.module';
 import { AgendaModule } from './features/agenda/agenda.module';
+import { GoalsModule } from './features/goals/goals.module';
 
 @Module({
   imports: [
@@ -31,6 +32,7 @@ import { AgendaModule } from './features/agenda/agenda.module';
     BackupsModule,
     SubscriptionModule,
     AgendaModule,
+    GoalsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

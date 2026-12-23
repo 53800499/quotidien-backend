@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -82,5 +83,26 @@ export class ScheduleImportController {
   })
   async listImports(@CurrentUser('id') userId: string) {
     return this.integrator.listImports(userId);
+  }
+
+  @Delete('history')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Vider tout l\'historique des importations (conserve les événements)',
+  })
+  async clearHistory(@CurrentUser('id') userId: string) {
+    return this.integrator.clearImportHistory(userId);
+  }
+
+  @Delete(':importId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Supprimer une entrée de l\'historique des importations',
+  })
+  async deleteHistoryItem(
+    @CurrentUser('id') userId: string,
+    @Param('importId') importId: string,
+  ) {
+    return this.integrator.deleteImportHistoryItem(userId, importId);
   }
 }

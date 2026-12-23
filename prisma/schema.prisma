@@ -95,6 +95,47 @@ enum CalendarEventCategory {
   OTHER
 }
 
+enum GoalCategory {
+  FINANCE
+  DEBT_FREE
+  PROJECT
+  HABIT
+}
+
+enum GoalTrackingMode {
+  AUTO_VERIFIED
+  DECLARATIVE
+}
+
+enum GoalHorizon {
+  ANNUAL
+  SEMI_ANNUAL
+  QUARTERLY
+  MONTHLY
+  CUSTOM
+}
+
+enum GoalFinanceRule {
+  NET_SAVINGS
+  INCOME_TARGET
+  EXPENSE_CAP
+}
+
+enum GoalStatus {
+  ACTIVE
+  COMPLETED
+  PAUSED
+  ARCHIVED
+}
+
+enum GoalProgressLogType {
+  CHECKIN
+  HABIT_OCCURRENCE
+  SNAPSHOT
+  TARGET_CHANGED
+  STATUS_CHANGED
+}
+
 // --------------------------------------------------------
 // 1. AUTH & USERS
 // --------------------------------------------------------
@@ -133,6 +174,9 @@ model User {
   calendarEvents  CalendarEvent[]
   eventCategories EventCategory[]
   scheduleImports ScheduleImport[]
+  goals           Goal[]
+  goalMilestones  GoalMilestone[]
+  goalProgressLogs GoalProgressLog[]
 
   @@map("users")
 }
@@ -720,5 +764,104 @@ model ScheduleImport {
 
   @@index([userId, createdAt])
   @@map("schedule_imports")
+}
+
+// --------------------------------------------------------
+// 8. GOALS & COPILOT MODULE (OBJECTIFS ANNUELS & PÉRIODIQUES)
+// --------------------------------------------------------
+
+model Goal {
+  id                    String           @id @default(uuid())
+  userId                String           @map("user_id")
+  title                 String
+  description           String?
+  category              GoalCategory
+  trackingMode          GoalTrackingMode @default(AUTO_VERIFIED) @map("tracking_mode")
+  horizon               GoalHorizon      @default(ANNUAL)
+  financeRule           GoalFinanceRule? @map("finance_rule")
+  startDate             DateTime         @map("start_date")
+  targetDate            DateTime         @map("target_date")
+  targetValue           BigInt           @map("target_value")
+  unit                  String           @default("XOF")
+  currency              String           @default("XOF")
+  color                 String           @default("0xFF10B981")
+  icon                  String           @default("flag_rounded")
+
+  // Liaisons optionnelles vers les modules sources (Adaptateurs)
+  linkedAccountId       String?          @map("linked_account_id")
+  linkedCategoryId      String?          @map("linked_category_id")
+  linkedDebtId          String?          @map("linked_debt_id")
+  linkedTaskListId      String?          @map("linked_task_list_id")
+  linkedEventCategoryId String?          @map("linked_event_category_id")
+
+  status                GoalStatus       @default(ACTIVE)
+  version               Int              @default(1)
+  deviceId              String?          @map("device_id")
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
+  archivedAt            DateTime?        @map("archived_at")
+  deletedAt             DateTime?        @map("deleted_at")
+
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  milestones            GoalMilestone[]
+  progressLogs          GoalProgressLog[]
+
+  @@index([userId, status])
+  @@index([userId, category])
+  @@index([userId, startDate, targetDate])
+  @@map("goals")
+}
+
+model GoalMilestone {
+  id           String    @id @default(uuid())
+  goalId       String    @map("goal_id")
+  userId       String    @map("user_id")
+  title        String
+  weight       Int       @default(1)
+  dueDate      DateTime? @map("due_date")
+  linkedTaskId String?   @map("linked_task_id") // Évite tout double comptage avec TaskList
+  isCompleted  Boolean   @default(false) @map("is_completed")
+  completedAt  DateTime? @map("completed_at")
+  position     Int       @default(0)
+  version      Int       @default(1)
+  deviceId     String?   @map("device_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  deletedAt    DateTime? @map("deleted_at")
+
+  goal         Goal      @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, position])
+  @@index([userId])
+  @@map("goal_milestones")
+}
+
+model GoalProgressLog {
+  id                  String              @id @default(uuid())
+  goalId              String              @map("goal_id")
+  userId              String              @map("user_id")
+  logType             GoalProgressLogType @map("log_type")
+  deltaValue          BigInt              @default(0) @map("delta_value")
+  computedTotal       BigInt              @default(0) @map("computed_total")
+  targetValueSnapshot BigInt?             @map("target_value_snapshot")
+  percentageSnapshot  Float?              @map("percentage_snapshot")
+  sourceEntity        String?             @map("source_entity") // TRANSACTION, DEBT_PAYMENT, MILESTONE, TASK, EVENT, MANUAL
+  sourceEntityId      String?             @map("source_entity_id")
+  sourceFingerprint   String?             @map("source_fingerprint") // SHA-256 pour reproductibilité des snapshots
+  periodKey           String?             @map("period_key") // ex: 2027-01 ou 2027-01-15
+  note                String?
+  metadata            Json?               // ex: { previousTargetValue, newTargetValue, previousTargetDate, newTargetDate }
+  idempotencyKey      String              @unique @map("idempotency_key")
+  deviceId            String?             @map("device_id")
+  loggedAt            DateTime            @default(now()) @map("logged_at")
+  createdAt           DateTime            @default(now()) @map("created_at")
+
+  goal                Goal                @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([goalId, loggedAt])
+  @@index([userId, logType])
+  @@map("goal_progress_logs")
 }
 
