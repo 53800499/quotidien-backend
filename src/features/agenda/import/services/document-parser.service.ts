@@ -7,6 +7,14 @@ import { RawExtractedScheduleItem } from '../dto/schedule-import.dto';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfParseModule = require('pdf-parse');
 
+interface PdfTextToken {
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  page: number;
+}
+
 @Injectable()
 export class DocumentParserService {
   private readonly logger = new Logger(DocumentParserService.name);
@@ -49,6 +57,7 @@ export class DocumentParserService {
   }> {
     let rawText = '';
     let tabularRows: string[][] = [];
+    let pdfTokens: PdfTextToken[] = [];
 
     if (fileType === 'CSV') {
       rawText = buffer.toString('utf8');
@@ -73,36 +82,29 @@ export class DocumentParserService {
       }
       rawText = lines.join('\n');
     } else if (fileType === 'PDF') {
-      try {
-        const pdfFn =
-          typeof pdfParseModule === 'function'
-            ? pdfParseModule
-            : pdfParseModule.default;
-        if (typeof pdfFn === 'function') {
-          const parsed = await pdfFn(buffer);
-          rawText = parsed?.text || '';
-        } else if (pdfParseModule.PDFParse) {
-          const parser = new pdfParseModule.PDFParse({ data: buffer });
-          const parsed = await parser.getText();
-          rawText = parsed?.text || '';
-        }
-      } catch (err) {
-        this.logger.warn(`PDF parse warning for ${fileName}: ${(err as Error).message}`);
-        rawText = buffer.toString('utf8');
-      }
+      const extracted = await this.extractPdfTextAndTokens(buffer, fileName);
+      rawText = extracted.rawText;
+      pdfTokens = extracted.tokens;
     }
 
-    if (!rawText.trim() && tabularRows.length === 0) {
+    const geminiKey = this.configService.get<string>('GEMINI_API_KEY')?.trim();
+
+    if (!rawText.trim() && tabularRows.length === 0 && !(fileType === 'PDF' && geminiKey)) {
       throw new BadRequestException(
-        'Le document semble vide ou illisible (si c\'est un PDF scanné en image, utilisez un PDF texte, Excel ou CSV).',
+        'Le document semble vide ou illisible (si c\'est un PDF scanné en image, configurez GEMINI_API_KEY ou utilisez un PDF texte, Excel ou CSV).',
       );
     }
 
     // 1. Essayer l'extraction IA Gemini si GEMINI_API_KEY est configurée
-    const geminiKey = this.configService.get<string>('GEMINI_API_KEY')?.trim();
+    //    (Pour les PDF, on envoie le binaire PDF directement en multimodal pour lire les grilles 2D et cellules vides !)
     if (geminiKey) {
       try {
-        const aiItems = await this.extractWithGemini(geminiKey, rawText, fileName);
+        const aiItems = await this.extractWithGemini(
+          geminiKey,
+          rawText,
+          fileName,
+          fileType === 'PDF' ? buffer : undefined,
+        );
         if (aiItems.length > 0) {
           return {
             engine: 'GEMINI_HYBRID',
@@ -117,7 +119,24 @@ export class DocumentParserService {
       }
     }
 
-    // 2. Parser déterministe universel (CSV/Excel structuré + texte libre PDF)
+    // 2. Parser déterministe universel :
+    //    a) Pour PDF : tenter d'abord la reconstruction de grille 2D par coordonnées (X, Y)
+    //       (gère les emplois du temps universitaires avec colonnes datées et cellules vides !)
+    if (fileType === 'PDF' && pdfTokens.length > 0) {
+      const gridItems = this.parsePdfCoordinateGrid(pdfTokens);
+      if (gridItems.length > 0) {
+        this.logger.log(
+          `PDF 2D coordinate grid extracted ${gridItems.length} item(s) from ${fileName}`,
+        );
+        return {
+          engine: 'DETERMINISTIC',
+          items: gridItems,
+          rawPreview: rawText.slice(0, 800),
+        };
+      }
+    }
+
+    //    b) CSV/Excel structuré + texte libre PDF
     const deterministicItems =
       tabularRows.length >= 2
         ? this.parseStructuredTable(tabularRows)
@@ -136,21 +155,383 @@ export class DocumentParserService {
   }
 
   /**
-   * Extraction intelligente via Google Gemini REST API (sans dépendance SDK supplémentaire)
+   * Extrait à la fois le texte brut ET les coordonnées (x, y) de chaque fragment de texte PDF.
+   */
+  private async extractPdfTextAndTokens(
+    buffer: Buffer,
+    fileName: string,
+  ): Promise<{ rawText: string; tokens: PdfTextToken[] }> {
+    const tokens: PdfTextToken[] = [];
+    let rawText = '';
+    let pageCounter = 0;
+
+    try {
+      const pdfFn =
+        typeof pdfParseModule === 'function'
+          ? pdfParseModule
+          : pdfParseModule.default;
+
+      if (typeof pdfFn === 'function') {
+        const parsed = await pdfFn(buffer, {
+          pagerender: async (pageData: any) => {
+            pageCounter++;
+            const currentPage = pageCounter;
+            const textContent = await pageData.getTextContent({
+              normalizeWhitespace: false,
+              disableCombineTextItems: false,
+            });
+            const pageLines: string[] = [];
+            let lastY: number | null = null;
+            let currentLine = '';
+
+            for (const item of textContent.items ?? []) {
+              const str = String(item.str ?? '').replace(/\uFFFD/g, '-');
+              const trimmed = str.trim();
+              const tx = Array.isArray(item.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
+              const x = Number(tx[4] ?? 0);
+              const y = Number(tx[5] ?? 0);
+              const width = Number(item.width ?? 0);
+
+              if (trimmed.length > 0) {
+                tokens.push({ text: trimmed, x, y, width, page: currentPage });
+              }
+
+              if (lastY !== null && Math.abs(y - lastY) > 4) {
+                if (currentLine.trim()) pageLines.push(currentLine.trim());
+                currentLine = str;
+              } else {
+                currentLine += (currentLine && str && !currentLine.endsWith(' ') ? ' ' : '') + str;
+              }
+              lastY = y;
+            }
+            if (currentLine.trim()) pageLines.push(currentLine.trim());
+            return pageLines.join('\n');
+          },
+        });
+        rawText = parsed?.text || '';
+      } else if (pdfParseModule.PDFParse) {
+        const parser = new pdfParseModule.PDFParse({ data: buffer });
+        const parsed = await parser.getText();
+        rawText = parsed?.text || '';
+      }
+    } catch (err) {
+      this.logger.warn(`PDF parse warning for ${fileName}: ${(err as Error).message}`);
+      rawText = buffer.toString('utf8');
+    }
+
+    return { rawText, tokens };
+  }
+
+  /**
+   * Reconstruit une grille 2D d'emploi du temps PDF à partir des coordonnées (X, Y)
+   * afin de préserver les cellules vides et l'alignement exact jour/date × créneau horaire.
+   * Exemple : emploi du temps universitaire (IFRI / UAC) avec Lundi..Samedi en colonnes et 8h-13h, 14h-18h en lignes.
+   */
+  private parsePdfCoordinateGrid(tokens: PdfTextToken[]): RawExtractedScheduleItem[] {
+    const items: RawExtractedScheduleItem[] = [];
+    const pages = Array.from(new Set(tokens.map((t) => t.page))).sort((a, b) => a - b);
+
+    for (const pageNum of pages) {
+      const pageTokens = tokens.filter((t) => t.page === pageNum);
+
+      // 1. Trouver les en-têtes de jours (Lundi..Dimanche) sur la même bande horizontale
+      const dayCandidates = pageTokens
+        .map((t) => ({ token: t, day: this.extractDayOfWeek(t.text) }))
+        .filter((c): c is { token: PdfTextToken; day: string } => c.day !== null);
+
+      if (dayCandidates.length < 2) continue;
+
+      // Grouper les candidats par bande Y (±25pt) et garder la bande avec le plus de jours distincts
+      let bestHeaderGroup: Array<{ token: PdfTextToken; day: string }> = [];
+      for (const anchor of dayCandidates) {
+        const group = dayCandidates.filter(
+          (c) => Math.abs(c.token.y - anchor.token.y) <= 25,
+        );
+        const distinctDays = new Set(group.map((g) => g.day));
+        const bestDistinct = new Set(bestHeaderGroup.map((g) => g.day));
+        if (distinctDays.size > bestDistinct.size) {
+          bestHeaderGroup = group;
+        }
+      }
+
+      if (new Set(bestHeaderGroup.map((g) => g.day)).size < 2) continue;
+
+      // Dédupliquer par jour et trier de gauche à droite par X
+      const colMap = new Map<string, PdfTextToken>();
+      for (const g of bestHeaderGroup) {
+        if (!colMap.has(g.day)) colMap.set(g.day, g.token);
+      }
+      const sortedDayCols = Array.from(colMap.entries())
+        .map(([day, token]) => ({
+          day,
+          centerX: token.x + token.width / 2,
+          headerY: token.y,
+          date: this.extractExplicitDate(token.text) as string | null,
+          minX: 0,
+          maxX: 0,
+        }))
+        .sort((a, b) => a.centerX - b.centerX);
+
+      // Calculer les bornes X de chaque colonne (milieux entre colonnes voisines)
+      const avgColWidth =
+        sortedDayCols.length >= 2
+          ? (sortedDayCols[sortedDayCols.length - 1].centerX -
+              sortedDayCols[0].centerX) /
+            (sortedDayCols.length - 1)
+          : 110;
+
+      for (let i = 0; i < sortedDayCols.length; i++) {
+        sortedDayCols[i].minX =
+          i === 0
+            ? sortedDayCols[0].centerX - avgColWidth / 2
+            : (sortedDayCols[i - 1].centerX + sortedDayCols[i].centerX) / 2;
+        sortedDayCols[i].maxX =
+          i === sortedDayCols.length - 1
+            ? sortedDayCols[i].centerX + avgColWidth / 2
+            : (sortedDayCols[i].centerX + sortedDayCols[i + 1].centerX) / 2;
+      }
+
+      const headerTopY = Math.max(...sortedDayCols.map((c) => c.headerY));
+      let headerBottomY = Math.min(...sortedDayCols.map((c) => c.headerY)) - 12;
+
+      // Associer les dates (ex: 23/11/2026) situées juste sous le nom du jour dans l'en-tête
+      for (const col of sortedDayCols) {
+        if (col.date) continue;
+        const dateTok = pageTokens.find((t) => {
+          const cx = t.x + t.width / 2;
+          return (
+            cx >= col.minX &&
+            cx <= col.maxX &&
+            t.y < col.headerY + 6 &&
+            t.y >= col.headerY - 32 &&
+            this.extractExplicitDate(t.text) !== null
+          );
+        });
+        if (dateTok) {
+          col.date = this.extractExplicitDate(dateTok.text);
+          if (dateTok.y - 6 < headerBottomY) headerBottomY = dateTok.y - 6;
+        }
+      }
+
+      // 2. Trouver les lignes de créneaux horaires dans la colonne de gauche (x < firstCol.minX)
+      const firstColMinX = sortedDayCols[0].minX;
+      const leftTokens = pageTokens
+        .filter((t) => t.x < firstColMinX && t.y < headerBottomY)
+        .sort((a, b) => b.y - a.y || a.x - b.x);
+
+      // Regrouper les tokens de la colonne horaire situés sur la même ligne (±8pt)
+      const leftLines: Array<{ text: string; y: number }> = [];
+      for (const lt of leftTokens) {
+        const existing = leftLines.find((l) => Math.abs(l.y - lt.y) <= 8);
+        if (existing) {
+          existing.text = `${existing.text} ${lt.text}`.trim();
+        } else {
+          leftLines.push({ text: lt.text, y: lt.y });
+        }
+      }
+
+      const timeRows = leftLines
+        .map((l) => ({
+          y: l.y,
+          range: this.extractTimeRange(l.text),
+          raw: l.text,
+        }))
+        .filter(
+          (r): r is { y: number; range: { start: string; end: string }; raw: string } =>
+            r.range !== null,
+        )
+        .sort((a, b) => b.y - a.y); // Du haut vers le bas de la page
+
+      if (timeRows.length === 0) continue;
+
+      // Détecter la borne basse du tableau (ex: note de pied "*Cet emploi du temps", "Le Chef du Service")
+      const footerToken = pageTokens
+        .filter(
+          (t) =>
+            t.y < timeRows[timeRows.length - 1].y - 10 &&
+            /(\*cet emploi du temps|le chef du service|abomey-calavi|susceptible de modifications|signature)/i.test(
+              t.text,
+            ),
+        )
+        .sort((a, b) => b.y - a.y)[0];
+
+      const tableBottomY = footerToken ? footerToken.y + 8 : 0;
+
+      // Calculer les bandes verticales [minY, maxY] de chaque ligne horaire
+      const rowBands = timeRows.map((row, idx) => {
+        const maxY =
+          idx === 0
+            ? headerBottomY
+            : (timeRows[idx - 1].y + row.y) / 2;
+        const minY =
+          idx === timeRows.length - 1
+            ? tableBottomY
+            : (row.y + timeRows[idx + 1].y) / 2;
+        return { ...row, minY, maxY };
+      });
+
+      // 3. Assigner chaque token de contenu à sa cellule exacte (rowBand, dayCol)
+      for (const band of rowBands) {
+        for (const col of sortedDayCols) {
+          const cellTokens = pageTokens
+            .filter((t) => {
+              const cx = t.x + t.width / 2;
+              return (
+                cx >= col.minX &&
+                cx < col.maxX &&
+                t.y <= band.maxY &&
+                t.y >= band.minY &&
+                t.y < headerTopY - 15
+              );
+            })
+            .sort((a, b) => {
+              if (Math.abs(b.y - a.y) > 4) return b.y - a.y;
+              return a.x - b.x;
+            });
+
+          if (cellTokens.length === 0) continue;
+
+          // Reconstruire les lignes de la cellule
+          const cellLines: string[] = [];
+          let lineY = cellTokens[0].y;
+          let buf = '';
+          for (const ct of cellTokens) {
+            if (Math.abs(ct.y - lineY) > 4) {
+              if (buf.trim()) cellLines.push(buf.trim());
+              buf = ct.text;
+              lineY = ct.y;
+            } else {
+              buf += (buf ? ' ' : '') + ct.text;
+            }
+          }
+          if (buf.trim()) cellLines.push(buf.trim());
+
+          const fullCellText = cellLines.join(' ').replace(/\s+/g, ' ').trim();
+          if (fullCellText.length < 3) continue;
+
+          const parsedCell = this.parseUniversityCellContent(cellLines, fullCellText);
+          if (!parsedCell.title || parsedCell.title.length < 2) continue;
+
+          const cellTime = this.extractTimeRange(fullCellText) ?? band.range;
+
+          items.push({
+            title: parsedCell.title,
+            description: parsedCell.description,
+            location: parsedCell.location,
+            dayOfWeek: col.day,
+            date: col.date,
+            startTime: cellTime.start,
+            endTime: cellTime.end,
+            isAllDay: false,
+            category: this.inferCategory(parsedCell.title),
+            recurrenceFrequency: col.date ? 'NONE' : 'WEEKLY',
+            warnings: [],
+          });
+        }
+      }
+    }
+
+    return items;
+  }
+
+  /**
+   * Sépare intelligemment le contenu d'une cellule d'emploi du temps universitaire :
+   * filières (ex: "GL, SI, IA, SIRI"), titre du cours, salle ("(salle Module 4)"),
+   * volume horaire ("(4h/ 25h)") et enseignant ("Dr Nelson SAHO").
+   */
+  private parseUniversityCellContent(
+    lines: string[],
+    fullText: string,
+  ): { title: string; location: string | null; description: string | null } {
+    const locationMatch = fullText.match(
+      /\(([^)]*(?:salle|amphi|labo|module|en ligne|bureau|campus)[^)]*)\)/i,
+    );
+    const location = locationMatch
+      ? locationMatch[1].trim()
+      : this.extractLocation(fullText);
+
+    const volumeMatch = fullText.match(/\(\s*\d+\s*h\s*\/\s*\d+\s*h\s*\)/i);
+    const volume = volumeMatch ? volumeMatch[0].trim() : null;
+
+    const metaParts: string[] = [];
+    const titleLines: string[] = [];
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      // Ligne de codes de filières (ex: "GL, SI, IA, SIRI" ou "GL, SI, SIRI")
+      if (/^[A-Z0-9]{2,6}(\s*[,\/&]\s*[A-Z0-9]{2,6})+$/.test(line)) {
+        metaParts.push(`Filières : ${line}`);
+        continue;
+      }
+
+      // Ligne d'enseignant (ex: "Dr Nelson SAHO", "Prof. ...", "M. ...")
+      if (/^(Dr\.?|Pr\.?|Prof\.?|M\.|Mme|Mlle)\s+/i.test(line)) {
+        metaParts.push(line);
+        continue;
+      }
+
+      // Nettoyer les blocs parenthésés (volume horaire & salle)
+      const cleaned = line
+        .replace(/\(\s*\d+\s*h\s*\/\s*\d+\s*h\s*\)/gi, '')
+        .replace(/\([^)]*(?:salle|amphi|labo|module|en ligne|bureau|campus)[^)]*\)/gi, '')
+        .replace(/\b(?:salle|amphi)\s+[a-z0-9\s]+$/gi, '')
+        .replace(/^\(|\)$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Ignorer les fragments résiduels de salle multi-lignes (ex: "Module 4)", "1 ou Module 4)", "Module et en ligne)")
+      if (
+        !cleaned ||
+        /^(salle|module|\d+\s*ou\s*module|en ligne|et en ligne)/i.test(cleaned) ||
+        /^\(?4h|^\(?2h|^\(?3h/i.test(cleaned)
+      ) {
+        continue;
+      }
+
+      titleLines.push(cleaned);
+    }
+
+    if (volume) metaParts.push(volume);
+
+    const title = titleLines
+      .join(' ')
+      .replace(/-\s+/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    return {
+      title: title || fullText.slice(0, 80),
+      location,
+      description: metaParts.length > 0 ? metaParts.join(' • ') : null,
+    };
+  }
+
+  /**
+   * Extraction intelligente via Google Gemini REST API (multimodal PDF Vision + texte)
    */
   private async extractWithGemini(
     apiKey: string,
     rawText: string,
     fileName: string,
+    pdfBuffer?: Buffer,
   ): Promise<RawExtractedScheduleItem[]> {
     const truncated = rawText.slice(0, 14000);
-    const prompt = `Tu es un moteur d'extraction universel de planning (emploi du temps universitaire, planning de travail, programme de formation, calendrier de rendez-vous ou programme personnel).
-Analyse le contenu suivant issu du fichier "${fileName}" et extrais TOUS les événements / activités / cours / réunions au format JSON strict.
+    const prompt = `Tu es un moteur d'extraction universel de planning (emploi du temps universitaire en tableau/grille, planning de travail, programme de formation, calendrier de rendez-vous ou programme personnel).
+Analyse le document "${fileName}" et extrais TOUS les événements / activités / cours / réunions au format JSON strict.
+RÈGLES CRITIQUES POUR LES TABLEAUX / GRILLES D'EMPLOI DU TEMPS :
+1. Respecte STRICTEMENT l'alignement visuel des colonnes : les cellules vides sont vides ! Ne décale JAMAIS un cours vers une colonne vide à gauche.
+2. Si les colonnes indiquent des jours avec des dates précises (ex: "Lundi 23/11/2026", "Mercredi 25/11/2026"), renseigne à la fois "dayOfWeek" et la date exacte "date" au format YYYY-MM-DD, et mets "recurrenceFrequency": "NONE".
+3. Associe à chaque cellule l'horaire exact de sa ligne (ex: "8h - 13h" -> startTime "08:00", endTime "13:00").
+4. Mets le nom clair du cours/activité dans "title", la salle/lieu dans "location", et les filières / enseignant / volume horaire dans "description".
+5. Ignore les en-têtes administratifs, numéros de note et signatures de pied de page.
+
 Réponds UNIQUEMENT avec un tableau JSON valide (sans markdown, sans texte autour).
 Chaque objet du tableau doit suivre exactement ce schéma :
 {
   "title": "Nom de l'activité / cours / réunion",
-  "description": "Détails ou enseignant/intervenant si présents, sinon null",
+  "description": "Filières, enseignant, volume horaire ou détails si présents, sinon null",
   "location": "Salle, amphi, bureau, lieu ou lien si présent, sinon null",
   "dayOfWeek": "LUNDI | MARDI | MERCREDI | JEUDI | VENDREDI | SAMEDI | DIMANCHE | null",
   "date": "YYYY-MM-DD si une date précise est mentionnée, sinon null",
@@ -158,19 +539,27 @@ Chaque objet du tableau doit suivre exactement ce schéma :
   "endTime": "HH:mm (24h) ou null",
   "isAllDay": false,
   "category": "MEETING | WORK | PERSONAL | HEALTH | FINANCE | OTHER",
-  "recurrenceFrequency": "WEEKLY si emploi du temps hebdomadaire récurrent, sinon NONE",
+  "recurrenceFrequency": "WEEKLY si planning hebdomadaire sans dates précises, sinon NONE",
   "warnings": ["Liste d'éventuelles informations manquantes ou ambiguës"]
-}
+}${pdfBuffer ? '' : `\n\nContenu du document :\n${truncated}`}`;
 
-Contenu du document :
-${truncated}`;
+    const parts: any[] = [];
+    if (pdfBuffer) {
+      parts.push({
+        inlineData: {
+          mimeType: 'application/pdf',
+          data: pdfBuffer.toString('base64'),
+        },
+      });
+    }
+    parts.push({ text: prompt });
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [{ parts }],
         generationConfig: {
           temperature: 0.1,
           responseMimeType: 'application/json',
@@ -476,7 +865,7 @@ ${truncated}`;
       return 'FINANCE';
     }
     if (
-      /(cours|tp|td|examen|machine learning|base de données|travail|bureau|projet|formation|stage|atelier)/i.test(
+      /(cours|tp|td|examen|machine learning|base de données|travail|bureau|projet|formation|stage|atelier|introduction|blockchain|interface|internet des objets|réseau|logiciel|algorithme|sécurité|système|math|anglais)/i.test(
         t,
       )
     ) {
