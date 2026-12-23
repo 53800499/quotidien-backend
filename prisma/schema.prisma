@@ -132,6 +132,7 @@ model User {
   payments        Payment[]
   calendarEvents  CalendarEvent[]
   eventCategories EventCategory[]
+  scheduleImports ScheduleImport[]
 
   @@map("users")
 }
@@ -682,16 +683,42 @@ model CalendarEvent {
   reminderMinutesBefore Int?      @map("reminder_minutes_before")
   recurrenceFrequency   String    @default("NONE") @map("recurrence_frequency") // NONE, DAILY, WEEKLY, MONTHLY, YEARLY
   recurrenceEndDate     DateTime? @map("recurrence_end_date")
+  importId              String?   @map("import_id")
   version               Int       @default(1)
   deviceId              String?   @map("device_id")
   createdAt             DateTime  @default(now()) @map("created_at")
   updatedAt             DateTime  @updatedAt @map("updated_at")
   deletedAt             DateTime? @map("deleted_at")
 
-  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scheduleImport        ScheduleImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
 
   @@index([userId, startAt])
   @@index([userId, endAt])
+  @@index([importId])
   @@map("calendar_events")
+}
+
+model ScheduleImport {
+  id                   String          @id @default(uuid())
+  userId               String          @map("user_id")
+  fileName             String          @map("file_name")
+  fileType             String          @map("file_type") // PDF, XLSX, XLS, CSV
+  fileSize             Int             @map("file_size")
+  fileHash             String          @map("file_hash")
+  parserEngine         String          @default("DETERMINISTIC") @map("parser_engine") // GEMINI_HYBRID, DETERMINISTIC
+  status               String          @default("PREVIEW") // PREVIEW, COMMITTED, ROLLED_BACK
+  extractedItems       Json?           @map("extracted_items")
+  financialSuggestions Json?           @map("financial_suggestions")
+  importedCount        Int             @default(0) @map("imported_count")
+  createdAt            DateTime        @default(now()) @map("created_at")
+  updatedAt            DateTime        @updatedAt @map("updated_at")
+  rolledBackAt         DateTime?       @map("rolled_back_at")
+
+  user                 User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events               CalendarEvent[]
+
+  @@index([userId, createdAt])
+  @@map("schedule_imports")
 }
 
